@@ -76,7 +76,7 @@ def test_build_corpus(tmp_path):
     result = build_corpus(SAMPLE_WAV, output_dir=tmp_path, model_name="tiny")
 
     expected_columns = {
-        result.ipu_csv: "filename,speaker,tier,IPUID,startTime,endTime,IPU",
+        result.ipu_csv: "filename,speaker,tier,IPUID,startTime,endTime,IPU,confidence,char_confidences",
         result.morpheme_csv: "filename,speaker,IPUID,orth,pos,pos1,pos2,pos3,cForm,cType,lemma,ruby,pron,phonemes,nth,len",
         result.word_csv: "filename,speaker,tier,wordID,startTime,endTime,orth,pos,pos1,pos2,pos3,cForm,cType,lemma,ruby,pron,phonemes,aligned",
         result.word2ipu_csv: "filename,wordID,IPUID,nth,len",
@@ -561,3 +561,39 @@ def test_check_custom_model(tmp_path, monkeypatch):
     assert [(r.start, r.end) for r in results] == [(0.0, 10.0), (10.0, 20.0), (20.0, 25.0)]
     assert [r.cleaned for r in results] == ["うんそう", "(F えー)", "はい"]
     assert [r.has_leftover for r in results] == [False, True, False]
+
+
+def test_normalize_cli(tmp_path):
+    from tranosuke.cli import main
+
+    source, output = tmp_path / "input.csv", tmp_path / "normalized.csv"
+    pd.DataFrame({"startTime": [0.0], "endTime": [1.0], "IPU": ["５０円。"]}).to_csv(source, index=False)
+    assert main(["normalize", str(source), "--output-csv", str(output)]) == 0
+    assert pd.read_csv(output)["IPU"].tolist() == ["五十円"]
+
+
+def test_luu_cli_reads_alignment_word_mapping(tmp_path):
+    from tranosuke.cli import main
+
+    word = tmp_path / "word.csv"
+    keys = {"filename": ["demo"], "wordID": ["000100A"]}
+    pd.DataFrame({
+        **keys, "speaker": ["A"], "startTime": [0.1], "endTime": [0.7], "orth": ["はい"],
+        "pos": ["感動詞"], "pos1": ["一般"],
+    }).to_csv(word, index=False)
+    pd.DataFrame({**keys, "IPUID": ["000100A"], "nth": [1], "len": [1]}).to_csv(
+        tmp_path / "word2IPU.csv", index=False
+    )
+    assert main(["luu", str(word)]) == 0
+    assert pd.read_csv(tmp_path / "word2luu.csv")["IPUID"].tolist() == ["000100A"]
+
+
+def test_gui_shows_corpus_statistics(tmp_path, monkeypatch):
+    from tranosuke import gui
+
+    pd.DataFrame({"n_ipus": [2]}).to_csv(tmp_path / "stats_summary.csv", index=False)
+    tables = []
+    monkeypatch.setattr(gui.st, "write", lambda title: None)
+    monkeypatch.setattr(gui.st, "dataframe", lambda table, **kwargs: tables.append(table))
+    gui._show_stats(tmp_path)
+    assert len(tables) == 1 and tables[0].iat[0, 0] == 2

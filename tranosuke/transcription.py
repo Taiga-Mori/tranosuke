@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import sys
@@ -904,21 +905,28 @@ def transcribe_ipus(
         )
 
     texts = [""] * len(segments)
+    confidence = [(None, None)] * len(segments)
     if use_qwen_asr:
         # 長さの近いものを同じバッチにすると、パディングが減って速くなる
         order = sorted(range(len(segments)), key=lambda index: len(segments[index][3]))
         for batch_start in range(0, len(order), QWEN_ASR_BATCH_SIZE):
             batch = order[batch_start : batch_start + QWEN_ASR_BATCH_SIZE]
-            batch_texts = _transcribe_qwen_asr_batch(
-                model,
-                [segments[index][3] for index in batch],
-                sample_rate,
-                language,
-                clean=custom_model.clean if custom_model is not None else clean_ruby_asr_text,
-                context=context,
-            )
-            for index, text in zip(batch, batch_texts):
-                texts[index] = text
+            audios = [segments[index][3] for index in batch]
+            if is_qwen_asr_model(model_name):
+                from tranosuke.confidence import transcribe_ruby
+
+                results = transcribe_ruby(model, audios, sample_rate, QWEN_ASR_LANGUAGES.get(language, language), context)
+                for index, (text, score, characters) in zip(batch, results):
+                    texts[index] = text
+                    confidence[index] = (score, characters)
+            else:
+                batch_texts = _transcribe_qwen_asr_batch(
+                    model, audios, sample_rate, language,
+                    clean=custom_model.clean if custom_model is not None else clean_ruby_asr_text,
+                    context=context,
+                )
+                for index, text in zip(batch, batch_texts):
+                    texts[index] = text
             report_transcription_progress(batch_start + len(batch))
     else:
         for segment_index, (_, _, _, chunk_audio) in enumerate(segments):
@@ -946,7 +954,7 @@ def transcribe_ipus(
 
     if custom_model is not None:
         _warn_leftover_tags(texts, custom_model)
-    for (speaker, speech_start, speech_end, _), text in zip(segments, texts):
+    for (speaker, speech_start, speech_end, _), text, (score, characters) in zip(segments, texts, confidence):
         text = normalize_ipu_text(text)
         if not text:
             continue
@@ -959,14 +967,16 @@ def transcribe_ipus(
                 "startTime": round(speech_start, 3),
                 "endTime": round(speech_end, 3),
                 "IPU": text,
+                "confidence": score,
+                "char_confidences": json.dumps(characters) if characters is not None else None,
             }
         )
 
     _report_progress(progress_callback, 1.0, "IPU書き起こしが完了しました")
-    return pd.DataFrame(ipus)
+    return pd.DataFrame(ipus, columns=IPU_COLUMNS)
 
 
-IPU_COLUMNS = ["filename", "speaker", "tier", "IPUID", "startTime", "endTime", "IPU"]
+IPU_COLUMNS = ["filename", "speaker", "tier", "IPUID", "startTime", "endTime", "IPU", "confidence", "char_confidences"]
 
 
 def transcribe_recording(
@@ -1024,7 +1034,7 @@ def transcribe_recording(
         df["speaker"] = name
         df["tier"] = f"IPU_{name}"
         df["IPUID"] = [f"{float_to_timecode(float(start), id_digits)}{name}" for start in df["startTime"]]
-        frames.append(df[IPU_COLUMNS])
+        frames.append(df.reindex(columns=IPU_COLUMNS))
     if not frames:
         return pd.DataFrame(columns=IPU_COLUMNS)
     return pd.concat(frames).sort_values(["startTime", "speaker"]).reset_index(drop=True)

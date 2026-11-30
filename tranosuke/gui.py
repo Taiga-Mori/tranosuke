@@ -6,6 +6,7 @@ import threading
 import traceback
 from pathlib import Path
 
+import pandas as pd
 import streamlit as st
 
 from tranosuke.alignment import align_phonemes_and_words
@@ -129,7 +130,7 @@ TAB_HELP = {
         "1人1マイクで録った音声は、話者分離の代わりにマイクごとに書き起こします。"
     ),
     "editing": (
-        "書き起こし（IPU.csv）を表で確かめて直します。IPU を選ぶとその部分の音声を聞けます。"
+        "書き起こし（IPU.csv）を表で確かめて直します。発話を選ぶと、その区間の音声と前後の会話の音声・書き起こしを確認できます。"
         "話者・時刻・書き起こしを直したり、行を足したり消したりできます。"
         "保存すると元の IPU.csv は日時付きで控えを残し、形態素解析・アラインメント・書き出しをやり直せます。"
         "数字や記号は、形態素解析で扱えるように読みに直して保存します（例: 3時 → 三時）。"
@@ -552,7 +553,10 @@ def _show_stats(output_dir: Path) -> None:
 
 
 def _editing_tab() -> None:
-    from tranosuke.editing import ipu_audio, load_ipus, redo_analysis, save_ipus
+    from tranosuke.editing import (
+        CONTEXT_MARGIN_S, confidence_by_ipu, confidence_key, context_audio, context_ipus,
+        highlight_confidence, ipu_audio, load_ipus, redo_analysis, save_ipus,
+    )
 
     st.subheader("書き起こしを確かめて直す")
     _tab_help("editing")
@@ -561,6 +565,7 @@ def _editing_tab() -> None:
         try:
             st.session_state["editing_table"] = load_ipus(output_dir)
             st.session_state["editing_loaded_dir"] = output_dir
+            st.session_state["editing_revision"] = st.session_state.get("editing_revision", 0) + 1
         except Exception as error:
             _show_error(error)
             return
@@ -568,38 +573,66 @@ def _editing_tab() -> None:
     if table is None or st.session_state.get("editing_loaded_dir") != output_dir:
         return
 
+    revision = st.session_state.get("editing_revision", 0)
+    table = table.sort_values(["confidence", "startTime", "speaker"], na_position="last").reset_index(drop=True)
     edited = st.data_editor(
-        table[["speaker", "startTime", "endTime", "IPU"]],
+        table[["speaker", "startTime", "endTime", "IPU", "confidence"]],
+        disabled=["confidence"],
         num_rows="dynamic",
         width="stretch",
-        key="editing_editor",
+        key=f"editing_editor_{revision}",
         column_config={
             "speaker": st.column_config.TextColumn("話者", required=True),
             "startTime": st.column_config.NumberColumn("開始（秒）", format="%.3f", required=True),
             "endTime": st.column_config.NumberColumn("終了（秒）", format="%.3f", required=True),
             "IPU": st.column_config.TextColumn("書き起こし", width="large"),
+            "confidence": st.column_config.NumberColumn("最低トークン確率", format="%.3f"),
         },
     )
     if len(edited):
         choices = list(range(len(edited)))
         row_index = st.selectbox(
-            "聞く IPU",
+            "確認する発話",
             choices,
-            format_func=lambda i: f"{i + 1}: {edited.iloc[i]['speaker']} {float(edited.iloc[i]['startTime']):.2f}秒 {edited.iloc[i]['IPU']}",
-            key="editing_listen",
+            format_func=lambda i: f"{i + 1}: {edited.iloc[i]['speaker']} {edited.iloc[i]['startTime']} 秒 {edited.iloc[i]['IPU']}",
+            key=f"editing_listen_{revision}",
         )
         row = edited.iloc[row_index]
+        scores = confidence_by_ipu(table).get(confidence_key(row), (None, None))[1]
+        highlighted = highlight_confidence(row["IPU"], scores, threshold=0.5)
+        if highlighted:
+            st.caption("黄色は生成トークン確率が50%未満の文字です。")
+            st.markdown(highlighted, unsafe_allow_html=True)
+        st.caption("選択した区間の音声")
         try:
-            audio, sample_rate = ipu_audio(output_dir, str(row["speaker"]), float(row["startTime"]), float(row["endTime"]))
+            start, end = float(row["startTime"]), float(row["endTime"])
+            audio, sample_rate = ipu_audio(output_dir, str(row["speaker"]), start, end)
             st.audio(audio, sample_rate=sample_rate)
-        except Exception as error:
-            st.warning(f"音声を読めませんでした: {error}")
+        except (TypeError, ValueError, OSError, RuntimeError) as error:
+            st.warning(f"選択した区間の音声を読めませんでした: {error}")
+
+        st.caption(f"前後 {CONTEXT_MARGIN_S:g} 秒を含む会話の音声（全話者）")
+        try:
+            audio, sample_rate = context_audio(output_dir, float(row["startTime"]), float(row["endTime"]))
+            st.audio(audio, sample_rate=sample_rate)
+        except (TypeError, ValueError, OSError, RuntimeError) as error:
+            st.warning(f"前後の音声を読めませんでした: {error}")
+        st.dataframe(
+            context_ipus(edited, row_index).rename(
+                columns={"speaker": "話者", "startTime": "開始（秒）", "endTime": "終了（秒）", "IPU": "書き起こし"}
+            ),
+            hide_index=True,
+            column_config={
+                "開始（秒）": st.column_config.NumberColumn(format="%.3f"),
+                "終了（秒）": st.column_config.NumberColumn(format="%.3f"),
+            },
+        )
 
     save_column, redo_column = st.columns(2)
     with save_column:
         save = st.button("保存する", key="editing_save")
     with redo_column:
-        redo = st.button("保存して、形態素解析とアラインメントをやり直す", key="editing_redo", type="primary")
+        redo = st.button("保存して、変更した発話を再解析する", key="editing_redo", type="primary")
     if save or redo:
         to_save = edited.copy()
         to_save["filename"] = table["filename"].iloc[0] if len(table) else ""
@@ -609,6 +642,7 @@ def _editing_tab() -> None:
             _show_error(error)
             return
         st.session_state["editing_table"] = load_ipus(output_dir)
+        st.session_state["editing_revision"] = revision + 1
         st.success(f"保存しました: {ipu_path}" + (f"（元のファイルの控え: {backup.name}）" if backup else ""))
         if redo:
             progress_callback, _, _ = _streamlit_progress()

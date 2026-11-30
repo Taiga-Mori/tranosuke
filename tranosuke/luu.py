@@ -257,6 +257,18 @@ def build_luus(df_word: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
 def build_luus_from_word_csv(input_csv_path: str | Path, output_dir: str | Path | None = None) -> dict[str, pd.DataFrame | Path]:
     source = Path(input_csv_path).expanduser().resolve()
     df_word = pd.read_csv(source)
+    missing = [column for column in ("IPUID", "nth", "len") if column not in df_word]
+    if missing:
+        keys = ["filename", "wordID"]
+        mapping = pd.read_csv(source.with_name("word2IPU.csv"))
+        # 同一 ID の語があるときも、書き出された順番で対応付ける。
+        for table in (df_word, mapping):
+            table["_occurrence"] = table.groupby(keys, dropna=False).cumcount()
+        keys.append("_occurrence")
+        df_word = df_word.merge(mapping[keys + missing], on=keys, how="left", validate="one_to_one")
+        if df_word[missing].isna().any().any() or len(df_word) != len(mapping):
+            raise ValueError("word.csv と word2IPU.csv の対応が一致しません")
+        df_word = df_word.drop(columns="_occurrence")
     target_dir = Path(output_dir).expanduser().resolve() if output_dir else source.parent
     target_dir.mkdir(parents=True, exist_ok=True)
 

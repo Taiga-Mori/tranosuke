@@ -178,6 +178,11 @@ def build_parser() -> argparse.ArgumentParser:
     queue_retry.add_argument("job_ids", nargs="+")
     queue_commands.add_parser("clear", help="完了・失敗・中断のジョブをまとめて消す")
 
+    anonymize_parser = subparsers.add_parser("anonymize", help="固有名詞の候補を一覧し、選んだ語をテキストと音声で伏せる")
+    anonymize_parser.add_argument("output_dir", help="IPU.csv と音声がある作業用フォルダ")
+    anonymize_parser.add_argument("--all-words", action="store_true", help="候補の一覧に固有名詞以外も含める")
+    anonymize_parser.add_argument("--select", nargs="+", metavar="ID", help="伏せ字にする語の ID")
+
     export_parser = subparsers.add_parser(
         "export", help="作業用フォルダの結果を ELAN（.eaf）・Praat（.TextGrid）・会話分析の書式に書き出す"
     )
@@ -288,6 +293,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{len(results)} 区間を書き起こしました。括弧などが残った区間: {leftovers}")
         return 1 if leftovers else 0
 
+    if args.command == "anonymize":
+        from tranosuke.anonymize import anonymize, review_words
+
+        if args.select:
+            print(anonymize(args.output_dir, set(args.select)))
+        else:
+            for word in review_words(args.output_dir, all_words=args.all_words):
+                print(f"{word.key}\t{word.start:.3f}–{word.end:.3f}\t{word.text}")
+        return 0
+
     if args.command == "token":
         save_huggingface_token(args.value)
         print("saved")
@@ -329,8 +344,6 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "align":
-        import pandas as pd
-
         df_ipu = pd.read_csv(args.ipu_csv)
         # 記号など音素のない形態素は phonemes が空欄なので、NaN ではなく空文字列として読む
         df_morph = pd.read_csv(args.morpheme_csv, keep_default_na=False)

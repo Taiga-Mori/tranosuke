@@ -39,7 +39,7 @@ def _load_tiers(output_dir: Path) -> list[tuple[str, str, pd.DataFrame]]:
     tables = {}
     for level, file_name, label in LEVELS:
         df = _read_csv(output_dir / file_name)
-        if df is None or df.empty:
+        if df is None or (df.empty and level != "IPU"):
             continue
         df = df.rename(columns={label: "label"})
         df["label"] = df["label"].fillna("").astype(str)
@@ -194,6 +194,8 @@ def export_annotations(
     output_dir: str | Path,
     formats: list[str] | tuple[str, ...] = tuple(EXPORT_FORMATS),
     audio_path: str | Path | None = None,
+    *,
+    name: str | None = None,
 ) -> dict[str, Path]:
     """作業用フォルダの CSV を、指定した形式で同じフォルダに書き出す。戻り値は {形式: 書き出したファイル}。
 
@@ -210,10 +212,10 @@ def export_annotations(
     if main_audio is not None and main_audio.exists():
         duration = sf.info(str(main_audio)).duration
     else:
-        duration = float(max(df["endTime"].max() for _, _, df in tiers if not df.empty))
+        duration = float(max((df["endTime"].max() for _, _, df in tiers if not df.empty), default=0.0))
         main_audio = None
     duration = round(max([duration] + [float(df["endTime"].max()) for _, _, df in tiers if not df.empty]), 4)
-    name = str(df_ipu["filename"].iloc[0]) if not df_ipu.empty else output_dir.name
+    name = str(df_ipu["filename"].iloc[0]) if not df_ipu.empty else name or output_dir.name
     media = ([main_audio] if main_audio else []) + [path for path in speaker_wavs if path.exists()]
     written = {}
     if "eaf" in formats:
