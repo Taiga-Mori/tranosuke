@@ -289,3 +289,31 @@ def test_remove_bleed(tmp_path):
         assert info.samplerate == BLEED_SAMPLE_RATE and info.channels == 1
         assert abs(info.duration - 8.0) < 0.1
     assert (tmp_path / "mic1_bleed_log.json").exists()
+
+
+def test_mora_alignment():
+    from tranosuke.alignment import _group_moras, build_mora_alignment
+
+    phonemes = "g a cl k o o ky o N t o".split()
+    groups = _group_moras(phonemes)
+    assert [" ".join(phonemes[i] for i in g) for g in groups] == ["g a", "cl", "k o", "o", "ky o", "N", "t o"]
+
+    df_phon = pd.DataFrame(
+        {
+            "filename": "f",
+            "speaker": "A",
+            "IPUID": "001000A",
+            "startTime": [1.0 + 0.1 * i for i in range(5)],
+            "endTime": [1.1 + 0.1 * i for i in range(5)],
+            "phoneme": ["k", "a", "N", "ky", "o"],
+            "aligned": [True, True, True, True, False],
+        }
+    )
+    df_mora = build_mora_alignment(df_phon, timecode_digits=3)
+    assert df_mora["kana"].tolist() == ["カ", "ン", "キョ"]
+    assert df_mora["mora"].tolist() == ["ka", "N", "kyo"]
+    assert df_mora["startTime"].tolist() == pytest.approx([1.0, 1.2, 1.3])
+    assert df_mora["endTime"].tolist() == pytest.approx([1.2, 1.3, 1.5])
+    assert df_mora["aligned"].tolist() == [True, True, False]
+    assert df_mora["moraID"].tolist() == ["001000A", "001200A", "001300A"]
+    assert df_mora["tier"].unique().tolist() == ["Mora_A"]

@@ -27,6 +27,8 @@ class CorpusBuildResult:
     word2ipu_csv: Path
     phoneme2ipu_csv: Path
     phoneme_csv: Path
+    mora_csv: Path
+    mora2ipu_csv: Path
 
 
 def build_corpus(
@@ -104,4 +106,6 @@ def build_corpus(
         word2ipu_csv=Path(alignment_result["word2ipu_csv"]),
         phoneme2ipu_csv=Path(alignment_result["phoneme2ipu_csv"]),
         phoneme_csv=Path(alignment_result["phoneme_csv"]),
+        mora_csv=Path(alignment_result["mora_csv"]),
+        mora2ipu_csv=Path(alignment_result["mora2ipu_csv"]),
     )

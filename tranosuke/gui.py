@@ -112,7 +112,7 @@ TAB_HELP = {
     ),
     "alignment": (
         "音声と書き起こしを照らし合わせて、各単語・各音素が何秒から何秒かを推定します（pydomino）。"
-        "wav・IPU.csv・morpheme.csv が必要です。結果は word.csv と phoneme.csv などに保存します。"
+        "wav・IPU.csv・morpheme.csv が必要です。結果は word.csv・mora.csv・phoneme.csv などに保存します。"
     ),
     "corpus": (
         "wav への変換から、書き起こし・形態素解析・アラインメントまでを続けて行います。"
@@ -331,6 +331,8 @@ def _alignment_tab() -> None:
         st.success(f"word.csv: {result['word_csv']}")
         st.success(f"word2IPU.csv: {result['word2ipu_csv']}")
         st.success(f"phoneme2IPU.csv: {result['phoneme2ipu_csv']}")
+        st.success(f"mora.csv: {result['mora_csv']}")
+        st.success(f"mora2IPU.csv: {result['mora2ipu_csv']}")
         st.success(f"IPU.csv: {result['ipu_csv']}")
 
 
@@ -408,6 +410,8 @@ def _corpus_tab() -> None:
         st.write(f"word2IPU.csv: {result.word2ipu_csv}")
         st.write(f"phoneme2IPU.csv: {result.phoneme2ipu_csv}")
         st.write(f"phoneme.csv: {result.phoneme_csv}")
+        st.write(f"mora.csv: {result.mora_csv}")
+        st.write(f"mora2IPU.csv: {result.mora2ipu_csv}")
 
 
 def main() -> None:

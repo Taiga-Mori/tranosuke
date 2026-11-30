@@ -12,7 +12,7 @@
 3. pyannote + faster-whisper / Ruby-ASR による話者分離つきIPU書き起こし
    - 録音の種類（全員を1本の音声で録ったか、1人1マイクか）を自動で判定し、1人1マイクなら話者分離の代わりにマイクごとに書き起こします。ほかの人の声の回り込みも取り除きます（MaAI）
 4. MeCab + UniDic-CSJ による形態素解析
-5. pydomino による音素アラインメントと単語アラインメント
+5. pydomino による音素・モーラ・単語のアラインメント
 6. コーパスCSV一括作成
 
 LUU作成コードとCLIコマンドは残していますが、現在のGUIと通常のコーパス一括作成ではLUUは出力しません。
@@ -488,6 +488,8 @@ print(result.phoneme_csv)
 - `word2IPU.csv`
 - `phoneme.csv`
 - `phoneme2IPU.csv`
+- `mora.csv`
+- `mora2IPU.csv`
 
 ### CSV列
 
@@ -525,6 +527,18 @@ filename,speaker,tier,phonemeID,startTime,endTime,phoneme,aligned
 
 ```text
 filename,phonemeID,IPUID,nth,len
+```
+
+`mora.csv`（音素のアラインメントからモーラごとにまとめたもの。`mora` は音素をつなげた表記、`kana` はカタカナ、`phonemes` は構成する音素）:
+
+```text
+filename,speaker,tier,moraID,startTime,endTime,mora,kana,phonemes,aligned
+```
+
+`mora2IPU.csv`:
+
+```text
+filename,moraID,IPUID,nth,len
 ```
 
 ### ID の形式

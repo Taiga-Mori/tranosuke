@@ -9,6 +9,7 @@ import pandas as pd
 import soundfile as sf
 
 from tranosuke.config import get_app_paths
+from tranosuke.kana import phonemes_to_katakana
 from tranosuke.utils import float_to_timecode, timecode_integer_digits
 
 
@@ -432,6 +433,78 @@ def build_phoneme_to_ipu(df_phon: pd.DataFrame) -> pd.DataFrame:
     return mapping
 
 
+VOWEL_PHONEMES = {"a", "i", "u", "e", "o"}
+# それだけで 1 モーラになる音素（撥音・促音）
+SINGLE_MORA_PHONEMES = {"N", "cl"}
+MORA_COLUMNS = ["filename", "speaker", "tier", "IPUID", "moraID", "startTime", "endTime", "mora", "kana", "phonemes", "aligned"]
+
+
+def _group_moras(phonemes: list[str]) -> list[list[int]]:
+    """音素の並びをモーラごとの添字のまとまりにする。
+
+    子音は直後の母音と合わせて 1 モーラ、子音の付かない母音（長音・母音の連続）はそれだけで 1 モーラ、
+    N と cl はそれだけで 1 モーラ。母音が続かない子音（ふつうは無い）は、それだけで 1 モーラにする。
+    """
+    groups: list[list[int]] = []
+    pending: list[int] = []
+    for index, phoneme in enumerate(phonemes):
+        if phoneme in SINGLE_MORA_PHONEMES:
+            if pending:
+                groups.append(pending)
+                pending = []
+            groups.append([index])
+        elif phoneme in VOWEL_PHONEMES:
+            groups.append(pending + [index])
+            pending = []
+        else:
+            pending.append(index)
+    if pending:
+        groups.append(pending)
+    return groups
+
+
+def build_mora_alignment(df_phon: pd.DataFrame, timecode_digits: int) -> pd.DataFrame:
+    """音素のアラインメントからモーラのアラインメントを作る（IPU ごとに、音素をモーラにまとめる）。"""
+    rows = []
+    for _, group in df_phon.groupby("IPUID", sort=False):
+        group = group.sort_values("startTime")
+        phonemes = group["phoneme"].astype(str).tolist()
+        for indices in _group_moras(phonemes):
+            part = group.iloc[indices]
+            mora_phonemes = [phonemes[index] for index in indices]
+            rows.append(
+                [
+                    part["filename"].iloc[0],
+                    part["speaker"].iloc[0],
+                    part["IPUID"].iloc[0],
+                    float(part["startTime"].iloc[0]),
+                    float(part["endTime"].iloc[-1]),
+                    "".join(mora_phonemes),
+                    phonemes_to_katakana(mora_phonemes),
+                    " ".join(mora_phonemes),
+                    bool(part["aligned"].all()),
+                ]
+            )
+    df_mora = pd.DataFrame(
+        rows, columns=["filename", "speaker", "IPUID", "startTime", "endTime", "mora", "kana", "phonemes", "aligned"]
+    )
+    if df_mora.empty:
+        return pd.DataFrame(columns=MORA_COLUMNS)
+    df_mora = _assign_time_ids(df_mora, "moraID", timecode_digits)
+    df_mora["tier"] = "Mora_" + df_mora["speaker"].astype(str)
+    return df_mora[MORA_COLUMNS]
+
+
+def build_mora_to_ipu(df_mora: pd.DataFrame) -> pd.DataFrame:
+    """モーラと IPU の対応表。"""
+    if df_mora.empty:
+        return pd.DataFrame(columns=["filename", "moraID", "IPUID", "nth", "len"])
+    mapping = df_mora[["filename", "moraID", "IPUID"]].copy()
+    mapping["nth"] = mapping.groupby("IPUID").cumcount() + 1
+    mapping["len"] = mapping.groupby("IPUID")["moraID"].transform("size")
+    return mapping
+
+
 def align_phonemes_and_words(
     audio_path: str | Path | dict,
     df_ipu: pd.DataFrame,
@@ -460,6 +533,8 @@ def align_phonemes_and_words(
     df_word = _force_group_edges_to_ipu_boundaries(df_word, df_ipu, "wordID", timecode_digits)
     df_word_to_ipu = build_word_to_ipu(df_word)
     df_phon_to_ipu = build_phoneme_to_ipu(df_phon)
+    df_mora = build_mora_alignment(df_phon, timecode_digits)
+    df_mora_to_ipu = build_mora_to_ipu(df_mora)
     df_ipu_output = df_ipu.copy()
 
     phoneme_csv = target_dir / "phoneme.csv"
@@ -467,6 +542,8 @@ def align_phonemes_and_words(
     word2ipu_csv = target_dir / "word2IPU.csv"
     phoneme2ipu_csv = target_dir / "phoneme2IPU.csv"
     ipu_csv = target_dir / "IPU.csv"
+    mora_csv = target_dir / "mora.csv"
+    mora2ipu_csv = target_dir / "mora2IPU.csv"
 
     df_phon_output = df_phon.drop(columns=["IPUID"], errors="ignore")
     df_word_output = df_word.drop(columns=["IPUID", "nth", "len"], errors="ignore")
@@ -476,6 +553,8 @@ def align_phonemes_and_words(
     df_word_to_ipu.to_csv(word2ipu_csv, encoding="utf-8_sig", index=False)
     df_phon_to_ipu.to_csv(phoneme2ipu_csv, encoding="utf-8_sig", index=False)
     df_ipu_output.to_csv(ipu_csv, encoding="utf-8_sig", index=False)
+    df_mora.drop(columns=["IPUID"]).to_csv(mora_csv, encoding="utf-8_sig", index=False)
+    df_mora_to_ipu.to_csv(mora2ipu_csv, encoding="utf-8_sig", index=False)
 
     return {
         "phoneme_csv": phoneme_csv,
@@ -483,7 +562,11 @@ def align_phonemes_and_words(
         "word2ipu_csv": word2ipu_csv,
         "phoneme2ipu_csv": phoneme2ipu_csv,
         "ipu_csv": ipu_csv,
+        "mora_csv": mora_csv,
+        "mora2ipu_csv": mora2ipu_csv,
         "phoneme_df": df_phon,
+        "mora_df": df_mora,
+        "mora2ipu_df": df_mora_to_ipu,
         "word_df": df_word,
         "word2ipu_df": df_word_to_ipu,
         "phoneme2ipu_df": df_phon_to_ipu,

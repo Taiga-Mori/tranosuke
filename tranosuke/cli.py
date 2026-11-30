@@ -224,6 +224,8 @@ def main(argv: list[str] | None = None) -> int:
         print(result["word_csv"])
         print(result["word2ipu_csv"])
         print(result["phoneme2ipu_csv"])
+        print(result["mora_csv"])
+        print(result["mora2ipu_csv"])
         print(result["ipu_csv"])
         return 0
 
@@ -259,6 +261,8 @@ def main(argv: list[str] | None = None) -> int:
         print(result.word2ipu_csv)
         print(result.phoneme2ipu_csv)
         print(result.phoneme_csv)
+        print(result.mora_csv)
+        print(result.mora2ipu_csv)
         return 0
 
     if args.command == "gui":

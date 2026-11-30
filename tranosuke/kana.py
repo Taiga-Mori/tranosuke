@@ -99,3 +99,23 @@ def katakana_to_hepburn(kana: str) -> str:
         else:
             roman.append(piece)
     return "".join(roman)
+
+
+def _build_romaji_to_katakana() -> dict[str, str]:
+    """ヘボン式ローマ字 → カタカナ（同じ読みが複数あるときは、普通に使う方: ジ・ズ・イ・エ・オ など）。"""
+    table: dict[str, str] = {"N": "ン", "cl": "ッ"}
+    for source in (_DIGRAPHS, _MONOGRAPHS):
+        for kana, romaji in source.items():
+            if kana in "ァィゥェォャュョヮヰヱヵヶ":
+                continue
+            table.setdefault(romaji, kana)
+    return table
+
+
+_ROMAJI_TO_KATAKANA = _build_romaji_to_katakana()
+
+
+def phonemes_to_katakana(phonemes: list[str]) -> str:
+    """1 モーラ分の音素（["ky", "a"] など）をカタカナにする。表に無いものは音素をつなげたまま返す。"""
+    romaji = "".join(phonemes)
+    return _ROMAJI_TO_KATAKANA.get(romaji, romaji)
