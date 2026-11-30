@@ -14,6 +14,7 @@ from tranosuke.corpus import build_corpus
 from tranosuke.denoise import denoise_media
 from tranosuke.media import convert_media_to_wavs
 from tranosuke.morphology import analyze_ipu_csv
+from tranosuke.export import EXPORT_FORMATS, export_annotations
 from tranosuke.recording import RECORDING_MODES, describe_recording_info
 from tranosuke.transcription import DEFAULT_MIN_IPU_MS, find_custom_asr_models, transcribe_media_to_ipu_csv
 
@@ -113,6 +114,11 @@ TAB_HELP = {
     "alignment": (
         "音声と書き起こしを照らし合わせて、各単語・各音素が何秒から何秒かを推定します（pydomino）。"
         "wav・IPU.csv・morpheme.csv が必要です。結果は word.csv・mora.csv・phoneme.csv などに保存します。"
+    ),
+    "export": (
+        "書き起こしやアラインメントの結果（IPU.csv など）を、ELAN（.eaf）、Praat（.TextGrid）、"
+        "会話分析の書式（番号付きの発話と、間・重なりの印）に書き出します。"
+        "コーパス作成では自動で書き出すので、CSV を直したあとに作り直すときなどに使います。"
     ),
     "corpus": (
         "wav への変換から、書き起こし・形態素解析・アラインメントまでを続けて行います。"
@@ -412,6 +418,25 @@ def _corpus_tab() -> None:
         st.write(f"phoneme.csv: {result.phoneme_csv}")
         st.write(f"mora.csv: {result.mora_csv}")
         st.write(f"mora2IPU.csv: {result.mora2ipu_csv}")
+        for path in result.exported.values():
+            st.write(f"{path.name}: {path}")
+
+
+def _export_tab() -> None:
+    st.subheader("ELAN・Praat・会話分析の書式に書き出す")
+    _tab_help("export")
+    output_dir = st.text_input("作業用フォルダ（IPU.csv があるフォルダ）", key="export_dir")
+    formats = st.multiselect(
+        "書き出す形式", list(EXPORT_FORMATS), default=list(EXPORT_FORMATS), format_func=EXPORT_FORMATS.get, key="export_formats"
+    )
+    if st.button("書き出す", key="export_run"):
+        try:
+            written = export_annotations(output_dir, formats=formats)
+        except Exception as error:
+            _show_error(error)
+            return
+        for path in written.values():
+            st.success(f"書き出しました: {path}")
 
 
 def main() -> None:
@@ -442,7 +467,7 @@ def main() -> None:
         _save_token_form()
 
     tabs = st.tabs(
-        ["wav変換", "ノイズ低減", "IPU書き起こし", "形態素解析", "アラインメント", "コーパス作成"]
+        ["wav変換", "ノイズ低減", "IPU書き起こし", "形態素解析", "アラインメント", "書き出し", "コーパス作成"]
     )
     with tabs[0]:
         _conversion_tab()
@@ -455,6 +480,8 @@ def main() -> None:
     with tabs[4]:
         _alignment_tab()
     with tabs[5]:
+        _export_tab()
+    with tabs[6]:
         _corpus_tab()
 
 

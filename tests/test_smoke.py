@@ -317,3 +317,51 @@ def test_mora_alignment():
     assert df_mora["aligned"].tolist() == [True, True, False]
     assert df_mora["moraID"].tolist() == ["001000A", "001200A", "001300A"]
     assert df_mora["tier"].unique().tolist() == ["Mora_A"]
+
+
+def _write_annotation_csvs(folder: Path) -> None:
+    pd.DataFrame(
+        {
+            "filename": "talk_mono", "speaker": ["A", "B", "A"], "tier": ["IPU_A", "IPU_B", "IPU_A"],
+            "IPUID": ["000500A", "001000B", "002500A"], "startTime": [0.5, 1.0, 2.5], "endTime": [1.2, 2.0, 3.0],
+            "IPU": ['かんき"です', "うん", "そう"],
+        }
+    ).to_csv(folder / "IPU.csv", index=False, encoding="utf-8_sig")
+    pd.DataFrame(
+        {
+            "filename": "talk_mono", "speaker": "A", "tier": "Mora_A", "moraID": ["000500A", "000800A"],
+            "startTime": [0.5, 0.8], "endTime": [0.8, 1.2], "mora": ["ka", "N"], "kana": ["カ", "ン"],
+            "phonemes": ["k a", "N"], "aligned": True,
+        }
+    ).to_csv(folder / "mora.csv", index=False, encoding="utf-8_sig")
+
+
+def test_export_annotations(tmp_path):
+    import xml.etree.ElementTree as ElementTree
+    from tranosuke.export import export_annotations
+
+    _write_annotation_csvs(tmp_path)
+    written = export_annotations(tmp_path)
+    assert sorted(written) == ["ca", "eaf", "textgrid"]
+
+    root = ElementTree.parse(written["eaf"]).getroot()
+    tiers = {tier.get("TIER_ID"): tier for tier in root.findall("TIER")}
+    # 話者ごとに層をそろえる（モーラの無い話者 B にも空の Mora_B を作る）
+    assert list(tiers) == ["IPU_A", "Mora_A", "IPU_B", "Mora_B"]
+    assert [a.text for a in tiers["IPU_A"].iter("ANNOTATION_VALUE")] == ['かんき"です', "そう"]
+    slots = {s.get("TIME_SLOT_ID"): int(s.get("TIME_VALUE")) for s in root.iter("TIME_SLOT")}
+    first = tiers["IPU_B"].find("ANNOTATION/ALIGNABLE_ANNOTATION")
+    assert (slots[first.get("TIME_SLOT_REF1")], slots[first.get("TIME_SLOT_REF2")]) == (1000, 2000)
+
+    textgrid = written["textgrid"].read_text(encoding="utf-8")
+    assert "size = 4" in textgrid and 'name = "Mora_A"' in textgrid
+    # 区間の間は空の区間で埋め、" は "" にする
+    assert 'text = "かんき""です"' in textgrid
+    assert "xmax = 3.0" in textgrid
+
+    ca = written["ca"].read_text(encoding="utf-8").splitlines()
+    body = [line for line in ca if line and not line.startswith("#")]
+    assert body[0].endswith('A: かんき"です')
+    assert body[1].endswith("B: [うん")
+    assert body[2].strip() == "(0.5)"
+    assert body[3].endswith("A: そう")

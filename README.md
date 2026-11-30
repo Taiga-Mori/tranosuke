@@ -14,6 +14,7 @@
 4. MeCab + UniDic-CSJ による形態素解析
 5. pydomino による音素・モーラ・単語のアラインメント
 6. コーパスCSV一括作成
+7. ELAN（.eaf）・Praat（.TextGrid）・会話分析の書式への書き出し
 
 LUU作成コードとCLIコマンドは残していますが、現在のGUIと通常のコーパス一括作成ではLUUは出力しません。
 
@@ -426,7 +427,15 @@ python -m tranosuke corpus input.mp4 --denoise
 
 `transcribe` と同じく `--pause-threshold-ms`、`--segment-buffer`、`--min-ipu-ms`、`--single-speaker`、`--normalize-volume` も指定できます。
 
-### 8. LUUを作成する古いCLI
+### 8. ELAN・Praat・会話分析の書式に書き出す
+
+コーパス作成と IPU 書き起こしでは自動で書き出します。CSV を直したあとに作り直す場合など:
+
+```bash
+python -m tranosuke export output_dir --formats eaf textgrid ca
+```
+
+### 9. LUUを作成する古いCLI
 
 LUU作成コードは残しています。必要な場合だけCLIから個別に実行できます。
 
@@ -490,6 +499,8 @@ print(result.phoneme_csv)
 - `phoneme2IPU.csv`
 - `mora.csv`
 - `mora2IPU.csv`
+- `<名前>.eaf`（ELAN）、`<名前>.TextGrid`（Praat）: 話者ごとに IPU・単語・モーラ・音素の層。区間の間は空の区間で埋めます
+- `<名前>_ca.txt`: 会話分析の書式（簡易版）。発話を時刻順に番号付きで並べ、0.2 秒以上の間を `(0.6)` のように、ほかの人と重なって始まった発話を行頭の `[` で示します（IPU 単位なので、重なりの位置は発話の始まりだけです）
 
 ### CSV列
 

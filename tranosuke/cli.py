@@ -11,6 +11,7 @@ from tranosuke.denoise import denoise_media
 from tranosuke.luu import build_luus_from_word_csv
 from tranosuke.media import convert_media_to_wavs
 from tranosuke.morphology import analyze_ipu_csv
+from tranosuke.export import EXPORT_FORMATS, export_annotations
 from tranosuke.recording import RECORDING_MODES
 from tranosuke.transcription import (
     DEFAULT_MIN_IPU_MS,
@@ -119,6 +120,15 @@ def build_parser() -> argparse.ArgumentParser:
     corpus_parser.add_argument("--device-index", type=int, default=None)
     corpus_parser.add_argument("--denoise", action="store_true")
 
+    export_parser = subparsers.add_parser(
+        "export", help="作業用フォルダの結果を ELAN（.eaf）・Praat（.TextGrid）・会話分析の書式に書き出す"
+    )
+    export_parser.add_argument("output_dir", help="IPU.csv などがあるフォルダ")
+    export_parser.add_argument(
+        "--formats", nargs="+", choices=list(EXPORT_FORMATS), default=list(EXPORT_FORMATS), help="書き出す形式（既定はすべて）"
+    )
+    export_parser.add_argument("--audio", default=None, help="ひも付ける音声（省くと recording.json の音声）")
+
     subparsers.add_parser("models", help="使える書き起こしモデル（自分のモデルを含む）を一覧する")
 
     gui_parser = subparsers.add_parser("gui")
@@ -136,6 +146,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "init":
         paths = initialize_app()
         print(paths.cache_dir)
+        return 0
+
+    if args.command == "export":
+        for path in export_annotations(args.output_dir, formats=args.formats, audio_path=args.audio).values():
+            print(path)
         return 0
 
     if args.command == "models":

@@ -1066,5 +1066,10 @@ def transcribe_media_to_ipu_csv(
     csv_path = prepared.output_dir / "IPU.csv"
     _report_progress(progress_callback, 0.98, "CSVへ保存しています")
     df_ipu.to_csv(csv_path, encoding="utf-8_sig", index=False)
+    if not df_ipu.empty:
+        from tranosuke.export import export_annotations
+
+        # ELAN・Praat で書き起こしを確かめたり直したりできるように、IPU の層だけでも書き出しておく
+        export_annotations(prepared.output_dir)
     _report_progress(progress_callback, 1.0, "IPU書き起こしCSVを保存しました")
     return csv_path, df_ipu

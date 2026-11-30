@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from tranosuke.alignment import align_phonemes_and_words
+from tranosuke.export import export_annotations
 from tranosuke.morphology import analyze_ipus
 from tranosuke.recording import PreparedRecording, prepare_recording
 from tranosuke.transcription import DEFAULT_MIN_IPU_MS, DEFAULT_MODEL_NAME, transcribe_recording
@@ -29,6 +30,7 @@ class CorpusBuildResult:
     phoneme_csv: Path
     mora_csv: Path
     mora2ipu_csv: Path
+    exported: dict[str, Path]
 
 
 def build_corpus(
@@ -95,6 +97,8 @@ def build_corpus(
     alignment_result = align_phonemes_and_words(
         recording.alignment_audio(), df_ipu, df_morph, output_dir=target_dir, alignment_buffer_s=segment_buffer_s
     )
+    _report_progress(progress_callback, 0.97, "ELAN・Praat・会話分析の書式に書き出しています")
+    exported = export_annotations(target_dir)
     _report_progress(progress_callback, 1.0, "コーパス作成が完了しました")
 
     return CorpusBuildResult(
@@ -108,4 +112,5 @@ def build_corpus(
         phoneme_csv=Path(alignment_result["phoneme_csv"]),
         mora_csv=Path(alignment_result["mora_csv"]),
         mora2ipu_csv=Path(alignment_result["mora2ipu_csv"]),
+        exported=exported,
     )
