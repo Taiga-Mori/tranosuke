@@ -106,18 +106,27 @@ def _duration_ms(duration_s: float) -> int:
     return int(round(max(duration_s, 0.0) * 1000))
 
 
+def _audio_duration(audio_path: str | Path | dict) -> float:
+    """音声の長さ（秒）。話者ごとの音声なら、いちばん長いもの。"""
+    paths = audio_path.values() if isinstance(audio_path, dict) else [audio_path]
+    return max(sf.info(str(Path(path).expanduser().resolve())).duration for path in paths)
+
+
 def build_phoneme_alignment(
-    audio_path: str | Path,
+    audio_path: str | Path | dict,
     df_ipu: pd.DataFrame,
     df_morph: pd.DataFrame,
     min_aligned_timeframe: int = DEFAULT_MIN_ALIGNED_TIMEFRAME,
     alignment_buffer_s: float = 0.1,
     timecode_digits: int | None = None,
 ) -> pd.DataFrame:
-    source = Path(audio_path).expanduser().resolve()
-    audio, sample_rate = sf.read(source)
+    """IPU ごとに音素をアラインメントする。
+
+    audio_path は全員の入った 1 本の音声か、1 人 1 マイクのときの {話者: 音声} の辞書。辞書なら、話者ごとに
+    その人の音声を使い、隣の IPU（区間を広げる上限）もその人の IPU だけで決める（重なって話していても切れない）。
+    """
     if timecode_digits is None:
-        timecode_digits = timecode_integer_digits(len(audio) / sample_rate)
+        timecode_digits = timecode_integer_digits(_audio_duration(audio_path))
     worker = _PydominoWorker(get_app_paths().phoneme_model_path)
     phoneme_sequences = (
         df_morph.groupby("IPUID")["phonemes"]
@@ -127,9 +136,21 @@ def build_phoneme_alignment(
     sorted_ipus = df_ipu.sort_values(["speaker", "startTime", "endTime"]).reset_index(drop=True)
 
     try:
-        rows = _align_ipus(
-            sorted_ipus, phoneme_sequences, audio, sample_rate, worker, min_aligned_timeframe, alignment_buffer_s
-        )
+        if isinstance(audio_path, dict):
+            rows = []
+            for speaker, speaker_path in audio_path.items():
+                audio, sample_rate = sf.read(Path(speaker_path).expanduser().resolve())
+                speaker_ipus = sorted_ipus[sorted_ipus["speaker"].astype(str) == str(speaker)].reset_index(drop=True)
+                rows.extend(
+                    _align_ipus(
+                        speaker_ipus, phoneme_sequences, audio, sample_rate, worker, min_aligned_timeframe, alignment_buffer_s
+                    )
+                )
+        else:
+            audio, sample_rate = sf.read(Path(audio_path).expanduser().resolve())
+            rows = _align_ipus(
+                sorted_ipus, phoneme_sequences, audio, sample_rate, worker, min_aligned_timeframe, alignment_buffer_s
+            )
     finally:
         worker.close()
 
@@ -412,17 +433,18 @@ def build_phoneme_to_ipu(df_phon: pd.DataFrame) -> pd.DataFrame:
 
 
 def align_phonemes_and_words(
-    audio_path: str | Path,
+    audio_path: str | Path | dict,
     df_ipu: pd.DataFrame,
     df_morph: pd.DataFrame,
     output_dir: str | Path | None = None,
     min_aligned_timeframe: int = DEFAULT_MIN_ALIGNED_TIMEFRAME,
     alignment_buffer_s: float = 0.1,
 ) -> dict[str, pd.DataFrame | Path]:
-    target_dir = Path(output_dir).expanduser().resolve() if output_dir else Path(audio_path).expanduser().resolve().parent
+    first_path = next(iter(audio_path.values())) if isinstance(audio_path, dict) else audio_path
+    target_dir = Path(output_dir).expanduser().resolve() if output_dir else Path(first_path).expanduser().resolve().parent
     target_dir.mkdir(parents=True, exist_ok=True)
 
-    timecode_digits = timecode_integer_digits(sf.info(str(Path(audio_path).expanduser().resolve())).duration)
+    timecode_digits = timecode_integer_digits(_audio_duration(audio_path))
     df_phon = build_phoneme_alignment(
         audio_path,
         df_ipu,

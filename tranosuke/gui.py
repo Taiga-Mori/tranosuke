@@ -1,5 +1,8 @@
 import faulthandler
+import os
+import signal
 import sys
+import threading
 import traceback
 from pathlib import Path
 
@@ -11,6 +14,7 @@ from tranosuke.corpus import build_corpus
 from tranosuke.denoise import denoise_media
 from tranosuke.media import convert_media_to_wavs
 from tranosuke.morphology import analyze_ipu_csv
+from tranosuke.recording import RECORDING_MODES, describe_recording_info
 from tranosuke.transcription import DEFAULT_MIN_IPU_MS, find_custom_asr_models, transcribe_media_to_ipu_csv
 
 
@@ -33,12 +37,92 @@ def _quality_options() -> dict[str, dict]:
     return options
 
 
+def _recording_inputs(key: str) -> tuple[str | list[str], str, bool]:
+    """録り方と入力ファイルを選ぶ。戻り値は (入力, 録り方, 回り込みを取り除くか)。"""
+    mode = st.radio(
+        "録音の種類",
+        list(RECORDING_MODES),
+        format_func=RECORDING_MODES.get,
+        key=f"{key}_recording_mode",
+        help="「自動で判定する」では、複数チャンネルのファイルが1人1マイクか、同じ音の複製か、"
+        "同じ場所の複数マイクかを音から判定します。判定と違うときは、正しい種類を選んでください。",
+    )
+    if mode == "files":
+        text = st.text_area(
+            "話者ごとのファイル（1行に1つ、話者の順に）",
+            key=f"{key}_input_files",
+            help="同時に録り始めた、話者ごとのファイルを並べます。話者は上から A、B、C… になります。",
+        )
+        inputs: str | list[str] = [line.strip().strip('"') for line in text.splitlines() if line.strip()]
+    else:
+        inputs = st.text_input("入力ファイル", key=f"{key}_input")
+    remove_bleed = True
+    if mode in ("auto", "channels", "files"):
+        remove_bleed = st.checkbox(
+            "1人1マイクのとき、ほかの人の声の回り込みを取り除く",
+            value=True,
+            key=f"{key}_remove_bleed",
+            help="ピンマイクなどで、ほかの人の声が自分のマイクに入るのを取り除きます（MaAI の回り込み除去）。",
+        )
+    return inputs, mode, remove_bleed
+
+
+def _show_recording_info(output_dir: Path) -> None:
+    description = describe_recording_info(output_dir)
+    if description:
+        st.info(description)
+
+
+def _quit_button() -> None:
+    """とらのすけ（このアプリのサーバ）を終了する。押し間違えないよう、確認してから終了する。"""
+    with st.popover("とらのすけを終了"):
+        st.write("処理中の作業は止まります。終了しますか？")
+        if st.button("終了する", key="quit_confirm", type="primary"):
+            st.warning("とらのすけを終了しました。このタブは閉じてかまいません。")
+            # 画面に表示を送る時間をおいてから、自分のプロセスを止める
+            threading.Timer(1.0, lambda: os.kill(os.getpid(), signal.SIGTERM)).start()
+
+
 def _custom_model_errors() -> None:
     """tranosuke.yaml の書き間違いなどで読めなかった自分のモデルがあれば知らせる。"""
     errors: list[str] = []
     find_custom_asr_models(errors)
     for error in errors:
         st.warning(f"読み込めなかった自分のモデル: {error}")
+
+
+# 各機能の画面の最初に出す説明（詳しくない人向け）
+TAB_HELP = {
+    "conversion": (
+        "動画や音声のファイル（mp4、mp3、m4a など）を、ほかの機能で使える wav に変えます。"
+        "複数チャンネルのファイルは、全チャンネルを混ぜたもの（_mono.wav）と、チャンネルごとのもの（_ch1.wav、_ch2.wav …）を作ります。"
+    ),
+    "denoise": (
+        "空調の音や雑音を小さくします（DeepFilterNet）。"
+        "声がこもったりひずんだりすることもあり、書き起こしの精度が上がるとは限りません。聞き比べてから使ってください。"
+    ),
+    "transcription": (
+        "誰がいつ話したか（話者分離）を調べ、短い沈黙で区切った発話のまとまり（IPU）ごとに文字にします。"
+        "結果は IPU.csv（話者・開始と終了の時刻・書き起こし）に保存します。"
+        "1人1マイクで録った音声は、話者分離の代わりにマイクごとに書き起こします。"
+    ),
+    "morphology": (
+        "IPU.csv の書き起こしを単語（形態素）に区切り、品詞・読み・音素を付けます（MeCab と UniDic-CSJ）。"
+        "結果は morpheme.csv に保存します。"
+    ),
+    "alignment": (
+        "音声と書き起こしを照らし合わせて、各単語・各音素が何秒から何秒かを推定します（pydomino）。"
+        "wav・IPU.csv・morpheme.csv が必要です。結果は word.csv と phoneme.csv などに保存します。"
+    ),
+    "corpus": (
+        "wav への変換から、書き起こし・形態素解析・アラインメントまでを続けて行います。"
+        "はじめて使うときは、ここから始めるのがおすすめです。"
+    ),
+}
+
+
+def _tab_help(key: str) -> None:
+    st.caption(TAB_HELP[key])
 
 
 def _ensure_startup_assets() -> None:
@@ -123,6 +207,7 @@ def _show_error(error: Exception) -> None:
 
 def _conversion_tab() -> None:
     st.subheader("1. メディアを wav に変換")
+    _tab_help("conversion")
     input_path = st.text_input("入力ファイル", key="convert_input")
     split_channels = st.checkbox("チャンネルごとの wav も出力する", value=True)
     if st.button("変換する", key="convert_run"):
@@ -136,6 +221,7 @@ def _conversion_tab() -> None:
 
 def _denoise_tab() -> None:
     st.subheader("ノイズ低減")
+    _tab_help("denoise")
     st.caption("初回実行時は、公式の DeepFilterNet バイナリを自動ダウンロードします。")
     input_path = st.text_input("入力ファイル", key="denoise_input")
     if st.button("ノイズ低減する", key="denoise_run"):
@@ -145,7 +231,8 @@ def _denoise_tab() -> None:
 
 def _transcription_tab() -> None:
     st.subheader("話者分離と IPU 書き起こし")
-    input_path = st.text_input("入力ファイル", key="transcribe_input")
+    _tab_help("transcription")
+    input_path, recording_mode, remove_bleed = _recording_inputs("transcribe")
     quality_options = _quality_options()
     quality = st.radio("書き起こしモデル", list(quality_options), key="transcribe_quality")
     _custom_model_errors()
@@ -187,24 +274,32 @@ def _transcription_tab() -> None:
     if st.button("書き起こす", key="transcribe_run"):
         options = quality_options[quality]
         progress_callback, _, _ = _streamlit_progress()
-        csv_path, _ = transcribe_media_to_ipu_csv(
-            input_path,
-            model_name=options["model_name"],
-            beam_size=options["beam_size"],
-            pause_threshold_ms=int(pause_threshold_s * 1000),
-            device=device,
-            device_index=device_index,
-            segment_buffer_s=segment_buffer_s,
-            min_ipu_ms=int(round(min_ipu_s * 1000)),
-            single_speaker=single_speaker,
-            normalize_volume=normalize_volume,
-            progress_callback=progress_callback,
-        )
+        try:
+            csv_path, _ = transcribe_media_to_ipu_csv(
+                input_path,
+                recording_mode=recording_mode,
+                remove_bleed=remove_bleed,
+                model_name=options["model_name"],
+                beam_size=options["beam_size"],
+                pause_threshold_ms=int(pause_threshold_s * 1000),
+                device=device,
+                device_index=device_index,
+                segment_buffer_s=segment_buffer_s,
+                min_ipu_ms=int(round(min_ipu_s * 1000)),
+                single_speaker=single_speaker,
+                normalize_volume=normalize_volume,
+                progress_callback=progress_callback,
+            )
+        except Exception as error:
+            _show_error(error)
+            return
         st.success(f"IPU書き起こしを保存しました: {csv_path}")
+        _show_recording_info(csv_path.parent)
 
 
 def _morphology_tab() -> None:
     st.subheader("形態素解析")
+    _tab_help("morphology")
     input_csv = st.text_input("IPU.csv のパス", key="morph_input")
     if st.button("形態素解析する", key="morph_run"):
         csv_path, _ = analyze_ipu_csv(input_csv)
@@ -213,6 +308,7 @@ def _morphology_tab() -> None:
 
 def _alignment_tab() -> None:
     st.subheader("音素・単語アラインメント")
+    _tab_help("alignment")
     audio_path = st.text_input("wav ファイル", key="align_audio")
     ipu_csv = st.text_input("IPU.csv", key="align_ipu")
     morph_csv = st.text_input("morpheme.csv", key="align_morph")
@@ -240,7 +336,8 @@ def _alignment_tab() -> None:
 
 def _corpus_tab() -> None:
     st.subheader("コーパスを一括作成")
-    input_path = st.text_input("入力ファイル", key="corpus_input")
+    _tab_help("corpus")
+    input_path, recording_mode, remove_bleed = _recording_inputs("corpus")
     quality_options = _quality_options()
     quality = st.radio("書き起こしモデル", list(quality_options), key="corpus_quality")
     _custom_model_errors()
@@ -286,6 +383,8 @@ def _corpus_tab() -> None:
         try:
             result = build_corpus(
                 input_path,
+                recording_mode=recording_mode,
+                remove_bleed=remove_bleed,
                 use_denoise=use_denoise,
                 model_name=options["model_name"],
                 beam_size=options["beam_size"],
@@ -301,7 +400,8 @@ def _corpus_tab() -> None:
         except Exception as error:
             _show_error(error)
             return
-        st.success(f"作成先: {result.media.mixed_mono_wav.parent}")
+        st.success(f"作成先: {result.recording.output_dir}")
+        _show_recording_info(result.recording.output_dir)
         st.write(f"IPU.csv: {result.ipu_csv}")
         st.write(f"morpheme.csv: {result.morpheme_csv}")
         st.write(f"word.csv: {result.word_csv}")
@@ -326,9 +426,13 @@ def main() -> None:
         st.error(f"初期化に失敗しました: {error}")
         st.stop()
 
-    if st.button("辞書とモデルを再確認する"):
-        initialize_app()
-        st.success("再確認が完了しました。")
+    check_column, quit_column = st.columns([4, 1])
+    with check_column:
+        if st.button("辞書とモデルを再確認する"):
+            initialize_app()
+            st.success("再確認が完了しました。")
+    with quit_column:
+        _quit_button()
 
     with st.expander("アクセストークン設定"):
         _save_token_form()

@@ -11,6 +11,7 @@ from tranosuke.denoise import denoise_media
 from tranosuke.luu import build_luus_from_word_csv
 from tranosuke.media import convert_media_to_wavs
 from tranosuke.morphology import analyze_ipu_csv
+from tranosuke.recording import RECORDING_MODES
 from tranosuke.transcription import (
     DEFAULT_MIN_IPU_MS,
     DEFAULT_MODEL_NAME,
@@ -21,12 +22,21 @@ from tranosuke.transcription import (
 )
 
 
+INPUT_HELP = "入力ファイル。話者ごとに別々のファイルなら、話者の順にすべて並べる（--recording files）"
+RECORDING_HELP = "録り方: " + " / ".join(f"{key}（{label}）" for key, label in RECORDING_MODES.items()) + "。既定は auto"
+BLEED_HELP = "1人1マイクのとき、ほかの人の声の回り込みを取り除かない"
+
 MODEL_NAME_HELP = (
     "Whisper のモデル名（turbo, large-v3 など）、または "
     + " / ".join(QWEN_ASR_MODELS)
     + "（Ruby-ASR。--beam-size は使わない）、または自分のモデルの名前（tranosuke models で一覧）。既定は "
     + DEFAULT_MODEL_NAME
 )
+
+
+def _input_paths(paths: list[str]) -> str | list[str]:
+    """入力が 1 つならそのパス、複数なら（話者ごとのファイルとして）リストのまま渡す。"""
+    return paths[0] if len(paths) == 1 else paths
 
 
 def _console_progress(value: float, message: str) -> None:
@@ -59,7 +69,9 @@ def build_parser() -> argparse.ArgumentParser:
     denoise_parser.add_argument("--output-dir")
 
     transcribe_parser = subparsers.add_parser("transcribe")
-    transcribe_parser.add_argument("input_path")
+    transcribe_parser.add_argument("input_path", nargs="+", help=INPUT_HELP)
+    transcribe_parser.add_argument("--recording", choices=list(RECORDING_MODES), default="auto", help=RECORDING_HELP)
+    transcribe_parser.add_argument("--no-bleed-removal", action="store_true", help=BLEED_HELP)
     transcribe_parser.add_argument("--output-dir")
     transcribe_parser.add_argument("--model-name", default=DEFAULT_MODEL_NAME, help=MODEL_NAME_HELP)
     transcribe_parser.add_argument("--beam-size", type=int, default=None, help="Whisper のビーム幅（既定 5。自分のモデルは tranosuke.yaml の beam_size）")
@@ -92,7 +104,9 @@ def build_parser() -> argparse.ArgumentParser:
     luu_parser.add_argument("--output-dir")
 
     corpus_parser = subparsers.add_parser("corpus")
-    corpus_parser.add_argument("input_path")
+    corpus_parser.add_argument("input_path", nargs="+", help=INPUT_HELP)
+    corpus_parser.add_argument("--recording", choices=list(RECORDING_MODES), default="auto", help=RECORDING_HELP)
+    corpus_parser.add_argument("--no-bleed-removal", action="store_true", help=BLEED_HELP)
     corpus_parser.add_argument("--output-dir")
     corpus_parser.add_argument("--model-name", default=DEFAULT_MODEL_NAME, help=MODEL_NAME_HELP)
     corpus_parser.add_argument("--beam-size", type=int, default=None, help="Whisper のビーム幅（既定 5。自分のモデルは tranosuke.yaml の beam_size）")
@@ -170,7 +184,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "transcribe":
         csv_path, _ = transcribe_media_to_ipu_csv(
-            args.input_path,
+            _input_paths(args.input_path),
+            recording_mode=args.recording,
+            remove_bleed=not args.no_bleed_removal,
             output_dir=args.output_dir,
             model_name=args.model_name,
             beam_size=args.beam_size,
@@ -219,7 +235,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "corpus":
         result = build_corpus(
-            args.input_path,
+            _input_paths(args.input_path),
+            recording_mode=args.recording,
+            remove_bleed=not args.no_bleed_removal,
             output_dir=args.output_dir,
             use_denoise=args.denoise,
             model_name=args.model_name,
@@ -233,6 +251,8 @@ def main(argv: list[str] | None = None) -> int:
             normalize_volume=args.normalize_volume,
             progress_callback=_console_progress,
         )
+        if result.recording.layout is not None:
+            print(f"録り方の判定: {result.recording.layout.description}", file=sys.stderr)
         print(result.ipu_csv)
         print(result.morpheme_csv)
         print(result.word_csv)

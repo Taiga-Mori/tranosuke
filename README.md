@@ -10,6 +10,7 @@
 1. メディアファイルを wav に変換
 2. 音声・動画のノイズを低減
 3. pyannote + faster-whisper / Ruby-ASR による話者分離つきIPU書き起こし
+   - 録音の種類（全員を1本の音声で録ったか、1人1マイクか）を自動で判定し、1人1マイクなら話者分離の代わりにマイクごとに書き起こします。ほかの人の声の回り込みも取り除きます（MaAI）
 4. MeCab + UniDic-CSJ による形態素解析
 5. pydomino による音素アラインメントと単語アラインメント
 6. コーパスCSV一括作成
@@ -20,6 +21,9 @@ LUU作成コードとCLIコマンドは残していますが、現在のGUIと�
 
 - [tranosuke/media.py](tranosuke/media.py): メディア変換
 - [tranosuke/denoise.py](tranosuke/denoise.py): ノイズ低減
+- [tranosuke/recording.py](tranosuke/recording.py): 録音の種類に応じて、書き起こし用の音声をそろえる
+- [tranosuke/channels.py](tranosuke/channels.py): 複数チャンネルの録り方の判定
+- [tranosuke/bleed.py](tranosuke/bleed.py): 回り込みの除去（[tranosuke/third_party/maai_bleed/](tranosuke/third_party/maai_bleed/) を使う）
 - [tranosuke/transcription.py](tranosuke/transcription.py): IPU書き起こし
 - [tranosuke/morphology.py](tranosuke/morphology.py): 形態素解析
 - [tranosuke/alignment.py](tranosuke/alignment.py): 音素・単語アラインメント
@@ -205,6 +209,23 @@ Ruby-ASR は Qwen3-ASR-1.7B を日本語向けに追加学習したモデルで�
 
 `最小IPU長 秒` より短い区間は書き起こさずに捨てます（既定 0.1 秒）。  
 `話者は1人` にチェックを入れると、CLI の `--single-speaker` と同じく全区間を同じ話者として扱います。  
+
+### 録音の種類と回り込みの除去
+
+`IPU書き起こし` と `コーパス作成` では、録音の種類を選べます（CLI では `--recording`）。
+
+| 録音の種類 | `--recording` | 扱い方 |
+| --- | --- | --- |
+| 自動で判定する（既定） | `auto` | 複数チャンネルのファイルなら、音から録り方を判定します（下記） |
+| 全員を1本の音声で録った | `mixed` | 全チャンネルを混ぜて、話者分離して書き起こします（従来の動き） |
+| 1つのファイルの各チャンネルが1人ずつのマイク | `channels` | チャンネルごとに書き起こします。話者はチャンネル順に A、B、C … です |
+| 話者ごとに別々のファイル | `files` | 話者ごとのファイルを順に指定します（GUI では1行に1つ）。話者は指定した順に A、B、C … です |
+
+`自動で判定する` では、複数チャンネルのファイルを「同じ音の複製」（カメラの音声に多い）、「同じ場所の複数マイク」（ステレオマイクや会場の録音機）、「1人1マイク」（ピンマイクなど）のどれかに判定します。1人1マイクのときだけチャンネルごとに書き起こし、それ以外は混ぜて話者分離します。判定がまちがっているときは、正しい種類を選んでください。どう扱ったかは、作業用フォルダの `recording.json` に残ります。
+
+1人1マイクのときは、ほかの人の声が自分のマイクに入る「回り込み」を取り除いてから書き起こします（[MaAI](https://github.com/MaAI-Kyoto/MaAI) の回り込み除去。重なって話している区間でも本人の声を残します）。取り除かない場合は、GUI のチェックを外すか、CLI で `--no-bleed-removal` を付けます。回り込みを取り除いた音声は `*_clean.wav`（16 kHz）に保存し、アラインメントにも話者ごとのこの音声を使います。ノイズ低減を行う場合は、回り込みの除去のあとに行います。
+
+画面右上の `とらのすけを終了` から、とらのすけを終了できます（処理中の作業は止まります）。
 `書き起こしの前に音量をそろえる` にチェックを入れると、CLI の `--normalize-volume` と同じく作業用 wav の音量をそろえます。
 
 ## CLI の使い方
@@ -256,6 +277,18 @@ python -m tranosuke transcribe input.wav --device mps
 ```
 
 MPS で動くのは話者分離（pyannote）と Ruby-ASR です。Whisper（faster-whisper）は MPS に対応していないため、MPS を選んでも CPU で動きます。音素アラインメントとノイズ低減は常に CPU です。
+
+話者ごとに別々のファイルで録った場合（話者は指定した順に A、B、C）:
+
+```bash
+python -m tranosuke transcribe speakerA.wav speakerB.wav speakerC.wav --recording files
+```
+
+1つのファイルの各チャンネルが1人ずつのマイクの場合（`--recording auto` でも判定されます）:
+
+```bash
+python -m tranosuke transcribe meeting.wav --recording channels
+```
 
 Ruby-ASR の逐語向けを使う場合:
 
@@ -448,6 +481,8 @@ print(result.phoneme_csv)
 - `*_mono.wav`
 - `*_ch1.wav`, `*_ch2.wav`, ...
 - `IPU.csv`
+- `recording.json`（録音の種類をどう扱ったか）
+- `*_clean.wav`, `*_bleed_log.json`（1人1マイクで回り込みを取り除いたとき）
 - `morpheme.csv`
 - `word.csv`
 - `word2IPU.csv`
@@ -544,6 +579,7 @@ GPU を別の処理で使っている場合は、`CUDA_VISIBLE_DEVICES=""` を�
 - [MeCab](https://taku910.github.io/mecab/) / [mecab-python3](https://github.com/SamuraiT/mecab-python3): 形態素解析
 - [UniDic-CSJ](https://clrd.ninjal.ac.jp/unidic/): 日本語形態素解析辞書
 - [DeepFilterNet](https://github.com/Rikorose/DeepFilterNet): ノイズ低減
+- [MaAI](https://github.com/MaAI-Kyoto/MaAI): 回り込みの除去（コードを取り込んでいます。[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）
 - [FFmpeg](https://ffmpeg.org/): メディア変換
 - [PyTorch](https://pytorch.org/) / [torchaudio](https://pytorch.org/audio/stable/index.html): 音声処理とGPU実行基盤
 - [librosa](https://librosa.org/), [soundfile](https://python-soundfile.readthedocs.io/), [NumPy](https://numpy.org/), [pandas](https://pandas.pydata.org/): 音声・表形式データ処理

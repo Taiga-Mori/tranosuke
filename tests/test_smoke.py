@@ -223,3 +223,69 @@ def test_kana_to_phonemes():
     assert kana_to_phonemes("キンヨー") == "k i N y o o"
     assert kana_to_phonemes("サンフレッチェ") == "s a N f u r e cl ch e"
     assert kana_to_phonemes("アッ") == "a cl"
+
+
+def _talk_bursts(n_speakers: int, seconds: float = 30.0, sample_rate: int = 16000, seed: int = 0):
+    """話者が順番に話す音声を作る（声の代わりに帯域を絞ったノイズのかたまり）。返り値は (話者数, サンプル数)。"""
+    import numpy as np
+    from scipy.signal import butter, sosfilt
+
+    rng = np.random.default_rng(seed)
+    n = int(seconds * sample_rate)
+    voices = np.zeros((n_speakers, n))
+    sos = butter(4, [200, 3000], "bandpass", fs=sample_rate, output="sos")
+    start = 0
+    while start < n:
+        speaker = rng.integers(n_speakers)
+        length = int(rng.uniform(0.5, 2.0) * sample_rate)
+        voices[speaker, start:start + length] = sosfilt(sos, rng.normal(size=len(voices[speaker, start:start + length])))
+        start += length + int(rng.uniform(0.1, 0.6) * sample_rate)
+    return voices
+
+
+def test_analyze_channel_layout():
+    import numpy as np
+    from tranosuke.channels import analyze_channel_layout
+
+    voices = _talk_bursts(3)
+    mix = voices.sum(0)
+    rng = np.random.default_rng(1)
+    noise = lambda: 0.001 * rng.normal(size=voices.shape[1])
+
+    assert analyze_channel_layout(mix[:, None]).kind == "mono"
+    assert analyze_channel_layout(np.stack([mix, mix], 1)).kind == "duplicate"
+    # 同じ場所の 2 本のマイク: 同じ音が少しずれて、少し小さく入る
+    assert analyze_channel_layout(np.stack([mix[8:] + noise()[8:], 0.8 * mix[:-8] + noise()[:-8]], 1)).kind == "shared"
+    # 1 人 1 マイク: 本人の声が大きく、ほかの人の声は 15 dB ほど小さく入る
+    bleed = 10 ** (-15 / 20)
+    mics = np.stack([voices[i] + bleed * (mix - voices[i]) + noise() for i in range(3)], 1)
+    layout = analyze_channel_layout(mics)
+    assert layout.kind == "per_speaker"
+    assert layout.speaker_channels == [0, 1, 2]
+    # 5 人のうち 2 人だけがマイクを付けた: ほかの 3 人の声は両方のマイクに同じくらい入る
+    voices5 = _talk_bursts(5, seed=2)
+    others = voices5[2:].sum(0) * 0.5
+    mics2 = np.stack([voices5[i] + bleed * voices5[1 - i] + others + noise() for i in range(2)], 1)
+    assert analyze_channel_layout(mics2).kind == "per_speaker"
+
+
+def test_remove_bleed(tmp_path):
+    import numpy as np
+    from tranosuke.bleed import BLEED_SAMPLE_RATE, remove_bleed
+
+    voices = _talk_bursts(2, seconds=8.0)
+    mix = voices.sum(0)
+    bleed = 10 ** (-12 / 20)
+    paths = []
+    for i in range(2):
+        mic = voices[i] + bleed * np.roll(mix - voices[i], 16)
+        path = tmp_path / f"mic{i + 1}.wav"
+        sf.write(path, (0.3 * mic / np.abs(mic).max()).astype("float32"), 16000)
+        paths.append(path)
+    cleaned = remove_bleed(paths)
+    assert [path.name for path in cleaned] == ["mic1_clean.wav", "mic2_clean.wav"]
+    for path in cleaned:
+        info = sf.info(path)
+        assert info.samplerate == BLEED_SAMPLE_RATE and info.channels == 1
+        assert abs(info.duration - 8.0) < 0.1
+    assert (tmp_path / "mic1_bleed_log.json").exists()

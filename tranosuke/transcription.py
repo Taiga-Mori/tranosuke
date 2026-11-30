@@ -689,36 +689,26 @@ def _report_progress(progress_callback: ProgressCallback | None, value: float, m
     progress_callback(max(0.0, min(1.0, value)), message)
 
 
-def transcribe_ipus(
-    audio_path: str | Path,
-    model_name: str = DEFAULT_MODEL_NAME,
-    pause_threshold_ms: int = DEFAULT_PAUSE_THRESHOLD_MS,
-    beam_size: int | None = None,
-    language: str = "ja",
-    device: str | None = None,
-    device_index: int | None = None,
-    segment_buffer_s: float = 0.1,
-    progress_callback: ProgressCallback | None = None,
-    min_ipu_ms: int = DEFAULT_MIN_IPU_MS,
-    single_speaker: bool = False,
-) -> pd.DataFrame:
-    """
-    Perform diarization and whisper transcription, then group words into IPUs.
-    """
-    source = Path(audio_path).expanduser().resolve()
-    # 利用者のモデル（tranosuke.yaml を置いたもの）なら設定を読む。名前が見つからなければここで止める
-    custom_model = resolve_custom_asr_model(model_name)
-    if beam_size is None:
-        beam_size = custom_model.beam_size if custom_model is not None else 5
-    if custom_model is not None and custom_model.language:
-        language = custom_model.language
-    _report_progress(progress_callback, 0.01, "音声を読み込んでいます")
-    # torchaudio.load は torchcodec 経由で FFmpeg 共有ライブラリを要求するため soundfile で読む
-    audio, sample_rate = sf.read(str(source), dtype="float32", always_2d=True)
-    wav = audio.mean(axis=1)
-    waveform = torch.from_numpy(wav).unsqueeze(0)
+@dataclass
+class TranscriptionModels:
+    """書き起こしに使うモデル一式。1 人 1 マイクの録音でチャンネルごとに書き起こすとき、読み込みを 1 回で済ませる。"""
 
-    _report_progress(progress_callback, 0.05, "モデルを準備しています")
+    model_name: str
+    custom_model: CustomAsrModel | None
+    runtime_device: str
+    device_index: int | None
+    use_qwen_asr: bool
+    whisper_device: str
+    whisper_model_name: str
+    model: object
+    pipeline: object
+
+
+def load_transcription_models(
+    model_name: str = DEFAULT_MODEL_NAME, device: str | None = None, device_index: int | None = None
+) -> TranscriptionModels:
+    """書き起こしのモデルと話者分離のパイプラインを読み込む。"""
+    custom_model = resolve_custom_asr_model(model_name)
     runtime_device, device_index = _prepare_runtime_device(device, device_index)
     use_qwen_asr = is_qwen_asr_model(model_name) or (
         custom_model is not None and custom_model.backend == "qwen3-asr"
@@ -733,8 +723,59 @@ def transcribe_ipus(
         if whisper_device == "cuda" and device_index is not None:
             whisper_kwargs["device_index"] = device_index
         model = WhisperModel(whisper_model_name, **whisper_kwargs)
-    fallback_cpu_model = None
     pipeline = _load_diarization_pipeline(_load_huggingface_token(), runtime_device, device_index)
+    return TranscriptionModels(
+        model_name=model_name,
+        custom_model=custom_model,
+        runtime_device=runtime_device,
+        device_index=device_index,
+        use_qwen_asr=use_qwen_asr,
+        whisper_device=whisper_device,
+        whisper_model_name=whisper_model_name,
+        model=model,
+        pipeline=pipeline,
+    )
+
+
+def transcribe_ipus(
+    audio_path: str | Path,
+    model_name: str = DEFAULT_MODEL_NAME,
+    pause_threshold_ms: int = DEFAULT_PAUSE_THRESHOLD_MS,
+    beam_size: int | None = None,
+    language: str = "ja",
+    device: str | None = None,
+    device_index: int | None = None,
+    segment_buffer_s: float = 0.1,
+    progress_callback: ProgressCallback | None = None,
+    min_ipu_ms: int = DEFAULT_MIN_IPU_MS,
+    single_speaker: bool = False,
+    models: TranscriptionModels | None = None,
+) -> pd.DataFrame:
+    """
+    Perform diarization and whisper transcription, then group words into IPUs.
+
+    models に読み込み済みのモデル（load_transcription_models）を渡すと、それを使う（model_name・device は無視する）。
+    """
+    source = Path(audio_path).expanduser().resolve()
+    # 利用者のモデル（tranosuke.yaml を置いたもの）なら設定を読む。名前が見つからなければここで止める
+    custom_model = models.custom_model if models is not None else resolve_custom_asr_model(model_name)
+    if beam_size is None:
+        beam_size = custom_model.beam_size if custom_model is not None else 5
+    if custom_model is not None and custom_model.language:
+        language = custom_model.language
+    _report_progress(progress_callback, 0.01, "音声を読み込んでいます")
+    # torchaudio.load は torchcodec 経由で FFmpeg 共有ライブラリを要求するため soundfile で読む
+    audio, sample_rate = sf.read(str(source), dtype="float32", always_2d=True)
+    wav = audio.mean(axis=1)
+    waveform = torch.from_numpy(wav).unsqueeze(0)
+
+    _report_progress(progress_callback, 0.05, "モデルを準備しています")
+    if models is None:
+        models = load_transcription_models(model_name, device, device_index)
+    model_name = models.model_name
+    use_qwen_asr, whisper_device = models.use_qwen_asr, models.whisper_device
+    whisper_model_name, model, pipeline = models.whisper_model_name, models.model, models.pipeline
+    fallback_cpu_model = None
 
     _report_progress(progress_callback, 0.12, "話者分離を実行しています")
     with ProgressHook() as hook:
@@ -909,8 +950,70 @@ def transcribe_ipus(
     return pd.DataFrame(ipus)
 
 
+IPU_COLUMNS = ["filename", "speaker", "tier", "IPUID", "startTime", "endTime", "IPU"]
+
+
+def transcribe_recording(
+    prepared,
+    model_name: str = DEFAULT_MODEL_NAME,
+    pause_threshold_ms: int = DEFAULT_PAUSE_THRESHOLD_MS,
+    beam_size: int | None = None,
+    language: str = "ja",
+    device: str | None = None,
+    device_index: int | None = None,
+    segment_buffer_s: float = 0.1,
+    progress_callback: ProgressCallback | None = None,
+    min_ipu_ms: int = DEFAULT_MIN_IPU_MS,
+    single_speaker: bool = False,
+) -> pd.DataFrame:
+    """prepare_recording でそろえた録音を書き起こす。
+
+    1 人 1 マイクなら、話者ごとの音声をそれぞれ 1 人の話者として書き起こし（話者はチャンネル順に A, B, …）、
+    時刻順に並べる。そうでなければ、混ぜた音声を話者分離して書き起こす。
+    """
+    options = dict(
+        pause_threshold_ms=pause_threshold_ms,
+        beam_size=beam_size,
+        language=language,
+        segment_buffer_s=segment_buffer_s,
+        min_ipu_ms=min_ipu_ms,
+    )
+    if not prepared.per_speaker:
+        return transcribe_ipus(
+            prepared.mixed_wav,
+            model_name=model_name,
+            device=device,
+            device_index=device_index,
+            progress_callback=progress_callback,
+            single_speaker=single_speaker,
+            **options,
+        )
+
+    _report_progress(progress_callback, 0.0, "モデルを準備しています")
+    models = load_transcription_models(model_name, device, device_index)
+    id_digits = timecode_integer_digits(sf.info(str(prepared.mixed_wav)).duration)
+    n_speakers = len(prepared.speaker_wavs)
+    frames = []
+    for index, (name, wav_path) in enumerate(zip(prepared.speaker_names, prepared.speaker_wavs)):
+
+        def speaker_progress(value: float, message: str, index=index, name=name) -> None:
+            _report_progress(progress_callback, (index + value) / n_speakers, f"話者 {name}: {message}")
+
+        df = transcribe_ipus(wav_path, single_speaker=True, models=models, progress_callback=speaker_progress, **options)
+        if df.empty:
+            continue
+        df["filename"] = prepared.mixed_wav.stem
+        df["speaker"] = name
+        df["tier"] = f"IPU_{name}"
+        df["IPUID"] = [f"{float_to_timecode(float(start), id_digits)}{name}" for start in df["startTime"]]
+        frames.append(df[IPU_COLUMNS])
+    if not frames:
+        return pd.DataFrame(columns=IPU_COLUMNS)
+    return pd.concat(frames).sort_values(["startTime", "speaker"]).reset_index(drop=True)
+
+
 def transcribe_media_to_ipu_csv(
-    input_path: str | Path,
+    input_path: str | Path | list[str | Path],
     output_dir: str | Path | None = None,
     model_name: str = DEFAULT_MODEL_NAME,
     beam_size: int | None = None,
@@ -922,22 +1025,34 @@ def transcribe_media_to_ipu_csv(
     min_ipu_ms: int = DEFAULT_MIN_IPU_MS,
     single_speaker: bool = False,
     normalize_volume: bool = False,
+    recording_mode: str = "auto",
+    remove_bleed: bool = True,
 ) -> tuple[Path, pd.DataFrame]:
     """
     Convert media to wav if needed, transcribe it, and save IPU.csv.
+
+    input_path は 1 つのファイル、または話者ごとのファイルのリスト。recording_mode は録り方
+    （tranosuke.recording.RECORDING_MODES）。1 人 1 マイクなら、remove_bleed で回り込みを取り除いてから書き起こす。
     """
-    source = Path(input_path).expanduser().resolve()
-    _report_progress(progress_callback, 0.0, "wavへ変換しています")
-    conversion = convert_media_to_wavs(source, output_dir=output_dir, split_channels=False)
-    if normalize_volume:
-        _report_progress(progress_callback, 0.05, "音量をそろえています")
-        normalize_wav_volume(conversion.mixed_mono_wav)
+    from tranosuke.recording import prepare_recording
+
+    def prepare_progress(value: float, message: str) -> None:
+        _report_progress(progress_callback, 0.1 * value, message)
+
+    prepared = prepare_recording(
+        input_path,
+        mode=recording_mode,
+        output_dir=output_dir,
+        remove_bleed=remove_bleed,
+        normalize_volume=normalize_volume,
+        progress_callback=prepare_progress,
+    )
 
     def transcribe_progress(value: float, message: str) -> None:
         _report_progress(progress_callback, 0.1 + 0.85 * value, message)
 
-    df_ipu = transcribe_ipus(
-        conversion.mixed_mono_wav,
+    df_ipu = transcribe_recording(
+        prepared,
         model_name=model_name,
         beam_size=beam_size,
         pause_threshold_ms=pause_threshold_ms,
@@ -948,7 +1063,7 @@ def transcribe_media_to_ipu_csv(
         min_ipu_ms=min_ipu_ms,
         single_speaker=single_speaker,
     )
-    csv_path = conversion.mixed_mono_wav.parent / "IPU.csv"
+    csv_path = prepared.output_dir / "IPU.csv"
     _report_progress(progress_callback, 0.98, "CSVへ保存しています")
     df_ipu.to_csv(csv_path, encoding="utf-8_sig", index=False)
     _report_progress(progress_callback, 1.0, "IPU書き起こしCSVを保存しました")
