@@ -543,7 +543,6 @@ GPU を別の処理で使っている場合は、`CUDA_VISIBLE_DEVICES=""` を�
 - [pydomino](https://github.com/DwangoMediaVillage/pydomino): 音素アラインメント
 - [MeCab](https://taku910.github.io/mecab/) / [mecab-python3](https://github.com/SamuraiT/mecab-python3): 形態素解析
 - [UniDic-CSJ](https://clrd.ninjal.ac.jp/unidic/): 日本語形態素解析辞書
-- [pykakasi](https://github.com/miurahr/pykakasi): かな・ローマ字変換
 - [DeepFilterNet](https://github.com/Rikorose/DeepFilterNet): ノイズ低減
 - [FFmpeg](https://ffmpeg.org/): メディア変換
 - [PyTorch](https://pytorch.org/) / [torchaudio](https://pytorch.org/audio/stable/index.html): 音声処理とGPU実行基盤

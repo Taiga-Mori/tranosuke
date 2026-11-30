@@ -4,7 +4,6 @@ mecab-python3==1.0.10
 numpy==2.2.6
 pandas==2.3.3
 pyannote-audio==4.0.1
-pykakasi==2.3.0
 PyYAML==6.0.3
 qwen-asr==0.0.6
 requests==2.32.5

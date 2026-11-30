@@ -16,7 +16,6 @@ for p in site.getsitepackages():
 datas = [
     ('asset', 'asset'),
     ('tranosuke', 'tranosuke'),
-    (os.path.join(package_path, "pykakasi/data"), 'pykakasi/data'),
     (os.path.join(package_path, "altair/vegalite/v5/schema/vega-lite-schema.json"), "altair/vegalite/v5/schema/"),
     (os.path.join(package_path, "streamlit/static"), "streamlit/static"),
     (os.path.join(package_path, "streamlit/runtime"), "streamlit/runtime"),
@@ -37,7 +36,6 @@ hiddenimports = [
     "zipfile",
     "sys",
     "requests",
-    "pykakasi",
     "MeCab",
     "re",
     "soundfile",
@@ -50,8 +48,6 @@ hiddenimports = [
     ]
 
 tmp_ret = collect_all('streamlit')
-datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
-tmp_ret = collect_all('pykakasi')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 tmp_ret = collect_all('pyannote')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]

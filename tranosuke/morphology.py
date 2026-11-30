@@ -4,16 +4,15 @@ import re
 import MeCab
 import numpy as np
 import pandas as pd
-import pykakasi
-
 from tranosuke.config import get_app_paths
+from tranosuke.kana import hiragana_to_katakana, katakana_to_hepburn
 
 
-def kana_to_roman(kana: str, kakasi) -> str:
-    return "".join(word["hepburn"] for word in kakasi.convert(kana))
+def kana_to_roman(kana: str) -> str:
+    return katakana_to_hepburn(kana)
 
 
-def kana_to_phonemes(kana: str, kakasi) -> str:
+def kana_to_phonemes(kana: str) -> str:
     # ローマ字では「ン＋ヤ行」と「ニャ行」が区別できない（キンヨー/kinyoo）ため、「ン」は仮名の段階で N にする
     # 「ンー」の長音は撥音を伸ばしたものとして N を重ねる
     kana = re.sub("[ンん]ー+", lambda match: "ン" * len(match.group(0)), kana)
@@ -21,18 +20,18 @@ def kana_to_phonemes(kana: str, kakasi) -> str:
     for index, piece in enumerate(re.split("[ンん]", kana)):
         if index > 0:
             tokens.append("N")
-        phonemes = _kana_piece_to_phonemes(piece, kakasi)
+        phonemes = _kana_piece_to_phonemes(piece)
         if phonemes:
             tokens.append(phonemes)
     return " ".join(tokens)
 
 
-def _kana_piece_to_phonemes(kana: str, kakasi) -> str:
-    # pykakasi は語末の「ッ」を "tsu" と読むため、切り離して促音 cl として付け足す
+def _kana_piece_to_phonemes(kana: str) -> str:
+    # ヘボン式では語末の「ッ」を "tsu" と書くため、切り離して促音 cl として付け足す
     # pydomino は cl → cl の遷移を受け付けないので、連続していても cl は1つにする
     stripped = kana.rstrip("ッっ")
     trailing_cl = ["cl"] if len(stripped) < len(kana) else []
-    phonemes = roman_to_phonemes(kana_to_roman(stripped, kakasi)) if stripped else ""
+    phonemes = roman_to_phonemes(kana_to_roman(stripped)) if stripped else ""
     return " ".join([item for item in [phonemes] if item] + trailing_cl)
 
 
@@ -99,21 +98,21 @@ def roman_to_phonemes(roman: str) -> str:
 SURFACE_INDEX, PRON_INDEX, PHONEMES_INDEX = 0, 9, 10
 
 
-def _pron_to_phonemes(pron: str, kakasi) -> str:
-    phonemes = kana_to_phonemes(pron, kakasi)
+def _pron_to_phonemes(pron: str) -> str:
+    phonemes = kana_to_phonemes(pron)
     if re.search(r"[^A-Za-z ]", phonemes):
         return ""
     return phonemes
 
 
-def _append_prolongation(morpheme: list, prolongation: str, kakasi) -> None:
+def _append_prolongation(morpheme: list, prolongation: str) -> None:
     for index in [SURFACE_INDEX, PRON_INDEX]:
         if isinstance(morpheme[index], str):
             morpheme[index] += prolongation
-    morpheme[PHONEMES_INDEX] = _pron_to_phonemes(morpheme[PRON_INDEX], kakasi)
+    morpheme[PHONEMES_INDEX] = _pron_to_phonemes(morpheme[PRON_INDEX])
 
 
-def _parse_morphemes(text: str, tagger, kakasi) -> list:
+def _parse_morphemes(text: str, tagger) -> list:
     node = tagger.parseToNode(text)
     morphemes = []
 
@@ -130,16 +129,18 @@ def _parse_morphemes(text: str, tagger, kakasi) -> list:
 
             morpheme = [np.nan if value == "*" else value for value in morpheme]
             if pd.isna(morpheme[-1]):
-                morpheme[-1] = "".join(item["kana"] for item in kakasi.convert(morpheme[0]))
+                # 辞書に無い語（未知語）は発音形が無いので、表層形のかなを読みとして使う。
+                # 漢字などは読めないので残り、_pron_to_phonemes で音素なしになる
+                morpheme[-1] = hiragana_to_katakana(morpheme[0])
 
             if re.fullmatch("ー+", morpheme[0]):
                 # 単独の伸ばし棒は直前の形態素の引き延ばしとして連結する（先頭にある場合は伸ばす対象がないので捨てる）
                 if morphemes:
-                    _append_prolongation(morphemes[-1], morpheme[0], kakasi)
+                    _append_prolongation(morphemes[-1], morpheme[0])
                 node = node.next
                 continue
 
-            morpheme.append(_pron_to_phonemes(morpheme[-1], kakasi))
+            morpheme.append(_pron_to_phonemes(morpheme[-1]))
             morphemes.append(morpheme)
 
         node = node.next
@@ -167,7 +168,6 @@ def analyze_ipus(df_ipu: pd.DataFrame) -> pd.DataFrame:
     """
     Convert IPU rows into morpheme rows with phoneme strings.
     """
-    kakasi = pykakasi.kakasi()
     paths = get_app_paths()
     dic_path = _resolve_mecab_dictionary_path(paths.unidic_dir)
     if paths.system == "Windows":
@@ -180,7 +180,7 @@ def analyze_ipus(df_ipu: pd.DataFrame) -> pd.DataFrame:
     for _, ipu_row in df_ipu.iterrows():
         if not pd.notna(ipu_row["IPU"]):
             continue
-        morphemes = _parse_morphemes(ipu_row["IPU"], tagger, kakasi)
+        morphemes = _parse_morphemes(ipu_row["IPU"], tagger)
         rows.extend(
             [[ipu_row["filename"], ipu_row["speaker"], ipu_row["IPUID"]] + item for item in morphemes]
         )

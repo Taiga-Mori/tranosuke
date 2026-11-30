@@ -197,3 +197,29 @@ def test_resolve_custom_asr_model(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="broken") as error:
         resolve_custom_asr_model("broken")
     assert "postprocess は項目のリスト" in str(error.value)
+
+
+def test_katakana_to_hepburn():
+    from tranosuke.kana import hiragana_to_katakana, katakana_to_hepburn
+
+    assert hiragana_to_katakana("がっこうゔ") == "ガッコウヴ"
+    assert katakana_to_hepburn("ガッコウ") == "gakkou"
+    assert katakana_to_hepburn("がっこう") == "gakkou"
+    # 「ッチ」は tch、「ー」は直前の母音を繰り返す（前に母音が無ければ -）
+    assert katakana_to_hepburn("マッチ") == "matchi"
+    assert katakana_to_hepburn("キャー") == "kyaa"
+    assert katakana_to_hepburn("ーア") == "-a"
+    # 語末の「ッ」や、ナ行・マ行などの前の「ッ」は tsu（以前の pykakasi と同じ）
+    assert katakana_to_hepburn("アッ") == "atsu"
+    assert katakana_to_hepburn("アッナ") == "atsuna"
+    assert katakana_to_hepburn("チェ") == "che"
+    assert katakana_to_hepburn("ファイル") == "fairu"
+
+
+def test_kana_to_phonemes():
+    from tranosuke.morphology import kana_to_phonemes
+
+    assert kana_to_phonemes("ガッコー") == "g a cl k o o"
+    assert kana_to_phonemes("キンヨー") == "k i N y o o"
+    assert kana_to_phonemes("サンフレッチェ") == "s a N f u r e cl ch e"
+    assert kana_to_phonemes("アッ") == "a cl"
