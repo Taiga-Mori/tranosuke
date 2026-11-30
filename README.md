@@ -550,3 +550,13 @@ GPU を別の処理で使っている場合は、`CUDA_VISIBLE_DEVICES=""` を�
 - [Streamlit](https://streamlit.io/): GUI
 
 これらの開発・公開に関わるすべての方々に感謝します。
+
+## ライセンス
+
+とらのすけのソースコードは [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0) で公開しています（全文は [LICENSE.md](LICENSE.md)）。
+
+- 非商用の目的であれば、使う・改変する・再配布する・改変したものを公開することができます。個人の研究や学習、大学・公的研究機関・非営利団体での利用は、資金の出どころにかかわらず認められます。
+- 商用の目的で使うことはできません。
+- 配布するときは、受け取る人にライセンスの全文（または上の URL）と、LICENSE.md の先頭にある `Required Notice:` の行を渡してください。
+
+とらのすけが実行時に使うライブラリ・モデル・辞書は、それぞれのライセンスに従います（上の「謝辞」を参照）。たとえば、話者分離のモデル pyannote/speaker-diarization-community-1 は CC BY 4.0、Ruby-ASR-1.7B と Qwen3-ASR は Apache-2.0 です。論文などで使う場合は、各プロジェクトが求める文献も引用してください。
