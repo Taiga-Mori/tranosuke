@@ -87,3 +87,113 @@ def test_build_corpus(tmp_path):
         df = pd.read_csv(csv_path)
         assert ",".join(df.columns) == columns, csv_path.name
         assert len(df) > 0, csv_path.name
+
+
+def _write_custom_model(folder: Path, text: str) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "tranosuke.yaml").write_text(text, encoding="utf-8")
+    return folder
+
+
+def _use_model_folders(monkeypatch, tmp_path, config: dict | None = None):
+    """自分のモデルを探す場所を tmp_path の下に向ける。"""
+    from types import SimpleNamespace
+
+    import tranosuke.transcription as transcription
+
+    paths = SimpleNamespace(base_dir=tmp_path / "repo", models_dir=tmp_path / "home" / "models")
+    monkeypatch.setattr(transcription, "get_app_paths", lambda: paths)
+    monkeypatch.setattr(transcription, "read_user_config", lambda: config or {})
+    return paths
+
+
+def test_load_custom_asr_model_and_postprocess(tmp_path):
+    from tranosuke.transcription import load_custom_asr_model
+
+    folder = _write_custom_model(
+        tmp_path / "my-model",
+        """
+label: 自分で学習したモデル
+backend: qwen3-asr
+max_new_tokens: 128
+postprocess:
+  - unwrap: '[(（]L\\s+([^()（）]+)[)）]'
+  - remove: '[(（]\\s*L\\s*[)）]'
+  - remove: '\\[[^\\]]*\\]'
+  - replace: '\\(F ([^)]*)\\)'
+    with: '\\1'
+""",
+    )
+    model = load_custom_asr_model(folder)
+    # name を省略するとフォルダ名になる
+    assert model.name == "my-model"
+    assert model.label == "自分で学習したモデル"
+    assert model.backend == "qwen3-asr"
+    assert model.max_new_tokens == 128
+    assert model.beam_size == 5
+    assert model.clean("(L うんそう)だね(L)漢字[かんじ](F えー)") == "うんそうだね漢字えー"
+    # 当てはまらない文字はそのまま
+    assert model.clean("Lサイズ(大)") == "Lサイズ(大)"
+
+
+@pytest.mark.parametrize(
+    "text, message",
+    [
+        ("backend: whisper.cpp\n", "backend は"),
+        ("backend: qwen3-asr\npostprocess:\n  - unwrap: 'L'\n", "グループが必要"),
+        ("backend: qwen3-asr\npostprocess:\n  - replace: 'L'\n", "with"),
+        ("backend: qwen3-asr\npostprocess:\n  - remove: '('\n", "正規表現が正しくありません"),
+        ("backend: qwen3-asr\npostprocess:\n  - remove: 'a'\n    unwrap: '(b)'\n", "どれか1つ"),
+        ("backend: qwen3-asr\npostprocess:\n  - python: 'print(1)'\n", "どれか1つ"),
+        ("backend: qwen3-asr\nscript: run.py\n", "知らない項目"),
+        ("backend: qwen3-asr\nname: 'my model'\n", "name は"),
+        ("backend: qwen3-asr\nbeam_size: 0\n", "beam_size"),
+        # Python のオブジェクトを作る YAML のタグは読まない
+        ("backend: !!python/object/apply:os.system ['echo x']\n", "YAML として読めません"),
+    ],
+)
+def test_load_custom_asr_model_rejects_bad_settings(tmp_path, text, message):
+    from tranosuke.transcription import load_custom_asr_model
+
+    folder = _write_custom_model(tmp_path / "bad", text)
+    with pytest.raises(ValueError, match=message):
+        load_custom_asr_model(folder)
+
+
+def test_find_custom_asr_models(tmp_path, monkeypatch):
+    from tranosuke.transcription import find_custom_asr_models
+
+    paths = _use_model_folders(monkeypatch, tmp_path, {"CUSTOM_ASR_MODELS": [str(tmp_path / "elsewhere" / "a")]})
+    _write_custom_model(tmp_path / "elsewhere" / "a", "backend: qwen3-asr\n")
+    _write_custom_model(paths.base_dir / "models" / "b", "backend: faster-whisper\nbeam_size: 10\n")
+    _write_custom_model(paths.models_dir / "c", "backend: qwen3-asr\nname: b\n")  # 名前が b と重なる
+    _write_custom_model(paths.models_dir / "d", "backend: qwen3-asr\nname: ruby-verbatim\n")  # 組み込みと重なる
+    _write_custom_model(paths.models_dir / "e", "backend: nothing\n")  # 書き間違い
+    (paths.models_dir / "plain").mkdir()  # tranosuke.yaml の無いフォルダは対象外
+
+    errors: list[str] = []
+    models = find_custom_asr_models(errors)
+    assert sorted(models) == ["a", "b"]
+    assert models["b"].backend == "faster-whisper"
+    assert models["b"].beam_size == 10
+    assert len(errors) == 3
+    assert any("重なっている" in error and "/c" in error for error in errors)
+    assert any("重なっている" in error and "/d" in error for error in errors)
+    assert any("backend は" in error for error in errors)
+
+
+def test_resolve_custom_asr_model(tmp_path, monkeypatch):
+    from tranosuke.transcription import resolve_custom_asr_model
+
+    paths = _use_model_folders(monkeypatch, tmp_path)
+    _write_custom_model(paths.models_dir / "mine", "backend: qwen3-asr\n")
+    _write_custom_model(paths.models_dir / "broken", "backend: qwen3-asr\nname: broken\npostprocess: remove\n")
+
+    # 組み込みのモデルと Whisper のモデル名は None
+    assert resolve_custom_asr_model("ruby-subtitle") is None
+    assert resolve_custom_asr_model("large-v3") is None
+    assert resolve_custom_asr_model("mine").path == paths.models_dir / "mine"
+    # 見つからない名前は、読めなかったモデルの理由を添えて止める
+    with pytest.raises(ValueError, match="broken") as error:
+        resolve_custom_asr_model("broken")
+    assert "postprocess は項目のリスト" in str(error.value)

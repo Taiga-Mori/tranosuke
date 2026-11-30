@@ -162,7 +162,7 @@ GUIでは以下のタブを使えます。
 - `コーパス作成`
 
 `IPU書き起こし` と `コーパス作成` では処理デバイスを選択できます。GPUを使う場合はGUI上で対象GPUを選びます。Apple Silicon の Mac では `Apple GPU (MPS)` を選べます（`自動` でも MPS を使います）。  
-書き起こしモデルは次の4つから選べます。
+書き起こしモデルは次の4つと、自分で学習したモデル（下記「自分で学習したモデルを使う」）から選べます。
 
 | モード | モデル | `--model-name` | ビーム幅 |
 | --- | --- | --- | --- |
@@ -170,6 +170,36 @@ GUIでは以下のタブを使えます。
 | Ruby-ASR 逐語向け（verbatim） | [Ruby-ASR-1.7B](https://huggingface.co/hshispeech/Ruby-ASR-1.7B) の `verbatim` | `ruby-verbatim` | 使わない |
 | Whisper turbo（スピード優先） | Whisper turbo | `turbo` | 5 |
 | Whisper large-v3（クオリティ優先） | Whisper large-v3 | `large-v3` | 10 |
+
+### 自分で学習したモデルを使う
+
+自分で追加学習（FT）したモデルも、モデルのフォルダに `tranosuke.yaml` を置くだけで選べるようになります。とらのすけのフォルダの `models/<好きな名前>/`（git には入りません）か `~/.tranosuke/models/<好きな名前>/` に置くと、GUI の選択肢に「（自分のモデル: 名前）」として出て、CLI では `--model-name <名前>` で使えます。別の場所に置く場合は、`~/.tranosuke/config.yaml` にフォルダを書きます。
+
+```yaml
+CUSTOM_ASR_MODELS:
+  - /path/to/my-model
+```
+
+`tranosuke.yaml` の例です。
+
+```yaml
+name: my-model          # 省略するとフォルダ名。英数字と . _ - だけ
+label: 日常会話向けに学習したモデル   # GUI に出す名前（省略すると name）
+backend: qwen3-asr      # qwen3-asr（Qwen3-ASR・Ruby-ASR を追加学習したもの）か faster-whisper
+language: Japanese      # 省略すると画面や --language の指定に従う
+max_new_tokens: 256     # qwen3-asr のときの最大出力トークン数（省略すると 256）
+beam_size: 5            # faster-whisper のときのビーム幅（省略すると 5）
+postprocess:            # 書き起こしの後処理。上から順に適用する
+  - unwrap: '[(（]L\s+([^()（）]+)[)）]'   # (L テキスト) → テキスト（( ) で囲んだ部分を残す）
+  - remove: '[(（]\s*L\s*[)）]'            # (L) を消す
+  - replace: '\(F ([^)]*)\)'               # (F えー) → えー
+    with: '\1'
+```
+
+- `backend: qwen3-asr` のフォルダは、Qwen3-ASR と同じ形式（`config.json` と重みのファイル）にします。LoRA で学習した場合は、統合した重みを置いてください。
+- `backend: faster-whisper` のフォルダは、faster-whisper（CTranslate2）の形式に変換したものにします。
+- 後処理は正規表現だけで書きます（Python のコードは書けません）。モデルが出すタグや記号は、後段の形態素解析と音素アラインメントで扱えないので、ここで消すか中身だけにしてください。後処理のあとに括弧などが残っていると、書き起こしのときに注意を表示します。
+- `tranosuke models` で、使えるモデルと、書き方の誤りなどで読み込めなかったモデルを一覧できます。
 
 Ruby-ASR は Qwen3-ASR-1.7B を日本語向けに追加学習したモデルです。千葉3人会話コーパスで試したところ、Whisper large-v3 より誤りが少なく、処理も大幅に速くなりました（下記「Ruby-ASR について」）。
 

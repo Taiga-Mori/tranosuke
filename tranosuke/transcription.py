@@ -1,15 +1,18 @@
 import os
 import re
+import sys
 import unicodedata
 import inspect
 from collections.abc import Callable
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import soundfile as sf
 import torch
+import yaml
 from faster_whisper import WhisperModel
 from pyannote.audio import Pipeline
 from pyannote.audio.pipelines.utils.hook import ProgressHook
@@ -133,6 +136,154 @@ QWEN_ASR_MAX_NEW_TOKENS = 256
 QWEN_ASR_LANGUAGES = {"ja": "Japanese", "en": "English"}
 FURIGANA_PATTERN = re.compile(r"\[[^\]]*\]")
 DEFAULT_MODEL_NAME = "ruby-subtitle"
+
+# 利用者が自分で追加学習（FT）したモデル。モデルのフォルダに CUSTOM_MODEL_FILE を置くと選べるようになる。
+# 探す場所: config.yaml の CUSTOM_ASR_MODELS に書いたフォルダ、<とらのすけのフォルダ>/models/*/、~/.tranosuke/models/*/
+CUSTOM_MODEL_FILE = "tranosuke.yaml"
+CUSTOM_MODEL_BACKENDS = ("qwen3-asr", "faster-whisper")
+CUSTOM_MODEL_NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+# 後処理のあとに残っていると、形態素解析・音素アラインメントの前にタグの文字（F や L など）だけが残ってしまう記号
+LEFTOVER_TAG_PATTERN = re.compile(r"[()（）\[\]［］<>＜＞{}｛｝]")
+
+
+@dataclass(frozen=True)
+class CustomAsrModel:
+    """tranosuke.yaml に書かれた、利用者のモデルの設定。"""
+
+    name: str
+    label: str
+    backend: str
+    path: Path
+    language: str | None = None
+    max_new_tokens: int = QWEN_ASR_MAX_NEW_TOKENS
+    beam_size: int = 5
+    # (種類, 正規表現, 置き換え後の文字列)。種類は remove / unwrap / replace。上から順に適用する
+    postprocess: tuple[tuple[str, re.Pattern, str], ...] = ()
+
+    def clean(self, text: str) -> str:
+        return apply_postprocess(text, self.postprocess)
+
+
+def apply_postprocess(text: str, rules) -> str:
+    for kind, pattern, replacement in rules:
+        if kind == "unwrap":
+            text = pattern.sub(lambda match: match.group(1) or "", text)
+        else:
+            text = pattern.sub(replacement, text)
+    return text.strip()
+
+
+def _parse_postprocess(rules, source: Path) -> tuple[tuple[str, re.Pattern, str], ...]:
+    """postprocess の各項目を (種類, 正規表現, 置き換え) にする。Python のコードは書けない（正規表現だけ）。"""
+    if rules is None:
+        return ()
+    if not isinstance(rules, list):
+        raise ValueError(f"{source}: postprocess は項目のリストで書いてください")
+    parsed = []
+    for number, rule in enumerate(rules, start=1):
+        where = f"{source}: postprocess の {number} 番目"
+        if not isinstance(rule, dict):
+            raise ValueError(f"{where} は「remove: 正規表現」のような形で書いてください")
+        kinds = [key for key in ("remove", "unwrap", "replace") if key in rule]
+        unknown = set(rule) - {"remove", "unwrap", "replace", "with"}
+        if len(kinds) != 1 or unknown:
+            raise ValueError(f"{where}: remove / unwrap / replace のどれか1つを書いてください（{', '.join(map(str, rule))}）")
+        kind = kinds[0]
+        try:
+            pattern = re.compile(str(rule[kind]))
+        except re.error as error:
+            raise ValueError(f"{where}: 正規表現が正しくありません（{error}）") from error
+        if kind == "replace":
+            if "with" not in rule:
+                raise ValueError(f"{where}: replace には with（置き換え後の文字列）が必要です")
+            replacement = "" if rule["with"] is None else str(rule["with"])
+        else:
+            if "with" in rule:
+                raise ValueError(f"{where}: with は replace のときだけ使えます")
+            if kind == "unwrap" and pattern.groups < 1:
+                raise ValueError(f"{where}: unwrap の正規表現には残す部分を ( ) で囲んだグループが必要です")
+            replacement = ""
+        parsed.append((kind, pattern, replacement))
+    return tuple(parsed)
+
+
+def load_custom_asr_model(folder: str | Path) -> CustomAsrModel:
+    """モデルのフォルダの tranosuke.yaml を読む。書き方が正しくなければ ValueError。"""
+    folder = Path(folder).expanduser()
+    source = folder / CUSTOM_MODEL_FILE
+    with open(source, "r", encoding="utf-8") as file:
+        try:
+            data = yaml.safe_load(file) or {}
+        except yaml.YAMLError as error:
+            raise ValueError(f"{source}: YAML として読めません（{error}）") from error
+    if not isinstance(data, dict):
+        raise ValueError(f"{source}: 「項目: 値」の形で書いてください")
+    known = {"name", "label", "backend", "language", "max_new_tokens", "beam_size", "postprocess"}
+    unknown = sorted(set(data) - known)
+    if unknown:
+        raise ValueError(f"{source}: 知らない項目があります: {', '.join(map(str, unknown))}")
+    name = str(data.get("name") or folder.name)
+    if not CUSTOM_MODEL_NAME_PATTERN.fullmatch(name):
+        raise ValueError(f"{source}: name は英数字と . _ - だけで書いてください（{name}）")
+    backend = data.get("backend")
+    if backend not in CUSTOM_MODEL_BACKENDS:
+        raise ValueError(f"{source}: backend は {' / '.join(CUSTOM_MODEL_BACKENDS)} のどれかを書いてください（{backend}）")
+    for key in ("max_new_tokens", "beam_size"):
+        if key in data and (not isinstance(data[key], int) or isinstance(data[key], bool) or data[key] < 1):
+            raise ValueError(f"{source}: {key} は 1 以上の整数で書いてください")
+    return CustomAsrModel(
+        name=name,
+        label=str(data.get("label") or name),
+        backend=backend,
+        path=folder,
+        language=None if data.get("language") is None else str(data["language"]),
+        max_new_tokens=data.get("max_new_tokens", QWEN_ASR_MAX_NEW_TOKENS),
+        beam_size=data.get("beam_size", 5),
+        postprocess=_parse_postprocess(data.get("postprocess"), source),
+    )
+
+
+def _custom_model_folders() -> list[Path]:
+    paths = get_app_paths()
+    configured = read_user_config().get("CUSTOM_ASR_MODELS") or []
+    if isinstance(configured, (str, Path)):
+        configured = [configured]
+    folders = [Path(str(folder)).expanduser() for folder in configured]
+    for parent in (paths.base_dir / "models", paths.models_dir):
+        if parent.is_dir():
+            folders.extend(sorted(child for child in parent.iterdir() if (child / CUSTOM_MODEL_FILE).is_file()))
+    return folders
+
+
+def find_custom_asr_models(errors: list[str] | None = None) -> dict[str, CustomAsrModel]:
+    """利用者のモデルを名前ごとに返す。読めないものや名前が重なるものは飛ばし、理由を errors に入れる。"""
+    models: dict[str, CustomAsrModel] = {}
+    seen: set[Path] = set()
+    for folder in _custom_model_folders():
+        resolved = folder.resolve()
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        if not (folder / CUSTOM_MODEL_FILE).is_file():
+            if errors is not None:
+                errors.append(f"{folder}: {CUSTOM_MODEL_FILE} がありません")
+            continue
+        try:
+            model = load_custom_asr_model(folder)
+        except (OSError, ValueError) as error:
+            if errors is not None:
+                errors.append(str(error))
+            continue
+        if model.name in QWEN_ASR_MODELS or model.name in models:
+            if errors is not None:
+                errors.append(f"{folder}: 名前 {model.name} はほかのモデルと重なっているので使いません")
+            continue
+        models[model.name] = model
+    return models
+
+
+def get_custom_asr_model(model_name: str) -> CustomAsrModel | None:
+    return find_custom_asr_models().get(model_name)
 
 
 def merge_consecutive_turns(speaker_diarization, max_gap_s: float = 0.0) -> list[tuple[Segment, str]]:
@@ -450,13 +601,40 @@ def is_qwen_asr_model(model_name: str) -> bool:
     return model_name in QWEN_ASR_MODELS
 
 
-def _load_qwen_asr_model(model_name: str, device: str, device_index: int | None):
+def resolve_custom_asr_model(model_name: str) -> CustomAsrModel | None:
+    """利用者のモデルならその設定を返す。組み込みのモデルや Whisper のモデル名なら None。
+
+    どれにも当てはまらない名前は ValueError にする（tranosuke.yaml の書き間違いで読めなかったときに理由を示すため）。
+    """
+    if model_name in QWEN_ASR_MODELS:
+        return None
+    errors: list[str] = []
+    custom = find_custom_asr_models(errors).get(model_name)
+    if custom is not None:
+        return custom
+    from faster_whisper import available_models
+
+    # Whisper は組み込みの名前のほか、Hugging Face のリポジトリ名や手元のフォルダも受け付ける
+    if model_name in available_models() or "/" in model_name or Path(model_name).expanduser().exists():
+        return None
+    message = f"書き起こしモデル {model_name} が見つかりません。"
+    if errors:
+        message += "\n読み込めなかった自分のモデル:\n" + "\n".join(f"- {error}" for error in errors)
+    raise ValueError(message)
+
+
+def _load_qwen_asr_model(
+    model_name: str, device: str, device_index: int | None, custom: CustomAsrModel | None = None
+):
     import torch
     from huggingface_hub import snapshot_download
     from qwen_asr import Qwen3ASRModel
 
-    repo_id, subfolder = QWEN_ASR_MODELS[model_name]
-    model_path = Path(snapshot_download(repo_id, allow_patterns=[f"{subfolder}/*"])) / subfolder
+    if custom is not None:
+        model_path = custom.path
+    else:
+        repo_id, subfolder = QWEN_ASR_MODELS[model_name]
+        model_path = Path(snapshot_download(repo_id, allow_patterns=[f"{subfolder}/*"])) / subfolder
     if device == "cuda":
         device_map, dtype = f"cuda:{device_index or 0}", torch.bfloat16
     elif device == "mps":
@@ -469,17 +647,35 @@ def _load_qwen_asr_model(model_name: str, device: str, device_index: int | None)
         dtype=dtype,
         device_map=device_map,
         max_inference_batch_size=QWEN_ASR_BATCH_SIZE,
-        max_new_tokens=QWEN_ASR_MAX_NEW_TOKENS,
+        max_new_tokens=custom.max_new_tokens if custom is not None else QWEN_ASR_MAX_NEW_TOKENS,
     )
 
 
-def _transcribe_qwen_asr_batch(model, audios: list[np.ndarray], sample_rate: int, language: str) -> list[str]:
+def clean_ruby_asr_text(text: str) -> str:
+    # Ruby-ASR は漢字の後ろにふりがなを 漢字[かな] の形で付けることがあるので外す
+    return FURIGANA_PATTERN.sub("", text)
+
+
+def _transcribe_qwen_asr_batch(
+    model, audios: list[np.ndarray], sample_rate: int, language: str, clean: Callable[[str], str] = clean_ruby_asr_text
+) -> list[str]:
     results = model.transcribe(
         audio=[(audio.astype("float32", copy=False), sample_rate) for audio in audios],
         language=QWEN_ASR_LANGUAGES.get(language, language),
     )
-    # Ruby-ASR は漢字の後ろにふりがなを 漢字[かな] の形で付けることがあるので外す
-    return [FURIGANA_PATTERN.sub("", result.text) for result in results]
+    return [clean(result.text) for result in results]
+
+
+def _warn_leftover_tags(texts: list[str], custom: CustomAsrModel) -> None:
+    """後処理のあとに括弧などが残っていたら知らせる（後段ではタグの文字だけが残ってしまうため）。"""
+    leftovers = [text for text in texts if LEFTOVER_TAG_PATTERN.search(text)]
+    if leftovers:
+        examples = " / ".join(leftovers[:3])
+        print(
+            f"注意: {custom.name} の書き起こしのうち {len(leftovers)} 件に、後処理で消えなかった括弧などが残っています"
+            f"（例: {examples}）。{custom.path / CUSTOM_MODEL_FILE} の postprocess を見直してください。",
+            file=sys.stderr,
+        )
 
 
 def _is_cuda_device_ordinal_error(error: RuntimeError) -> bool:
@@ -497,7 +693,7 @@ def transcribe_ipus(
     audio_path: str | Path,
     model_name: str = DEFAULT_MODEL_NAME,
     pause_threshold_ms: int = DEFAULT_PAUSE_THRESHOLD_MS,
-    beam_size: int = 5,
+    beam_size: int | None = None,
     language: str = "ja",
     device: str | None = None,
     device_index: int | None = None,
@@ -510,6 +706,12 @@ def transcribe_ipus(
     Perform diarization and whisper transcription, then group words into IPUs.
     """
     source = Path(audio_path).expanduser().resolve()
+    # 利用者のモデル（tranosuke.yaml を置いたもの）なら設定を読む。名前が見つからなければここで止める
+    custom_model = resolve_custom_asr_model(model_name)
+    if beam_size is None:
+        beam_size = custom_model.beam_size if custom_model is not None else 5
+    if custom_model is not None and custom_model.language:
+        language = custom_model.language
     _report_progress(progress_callback, 0.01, "音声を読み込んでいます")
     # torchaudio.load は torchcodec 経由で FFmpeg 共有ライブラリを要求するため soundfile で読む
     audio, sample_rate = sf.read(str(source), dtype="float32", always_2d=True)
@@ -518,15 +720,19 @@ def transcribe_ipus(
 
     _report_progress(progress_callback, 0.05, "モデルを準備しています")
     runtime_device, device_index = _prepare_runtime_device(device, device_index)
-    use_qwen_asr = is_qwen_asr_model(model_name)
+    use_qwen_asr = is_qwen_asr_model(model_name) or (
+        custom_model is not None and custom_model.backend == "qwen3-asr"
+    )
     whisper_device = _resolve_whisper_device(runtime_device)
+    # 利用者の Whisper モデルは、faster-whisper（CTranslate2）形式のフォルダを読む
+    whisper_model_name = str(custom_model.path) if custom_model is not None else model_name
     if use_qwen_asr:
-        model = _load_qwen_asr_model(model_name, runtime_device, device_index)
+        model = _load_qwen_asr_model(model_name, runtime_device, device_index, custom_model)
     else:
         whisper_kwargs = {"device": whisper_device}
         if whisper_device == "cuda" and device_index is not None:
             whisper_kwargs["device_index"] = device_index
-        model = WhisperModel(model_name, **whisper_kwargs)
+        model = WhisperModel(whisper_model_name, **whisper_kwargs)
     fallback_cpu_model = None
     pipeline = _load_diarization_pipeline(_load_huggingface_token(), runtime_device, device_index)
 
@@ -648,7 +854,11 @@ def transcribe_ipus(
         for batch_start in range(0, len(order), QWEN_ASR_BATCH_SIZE):
             batch = order[batch_start : batch_start + QWEN_ASR_BATCH_SIZE]
             batch_texts = _transcribe_qwen_asr_batch(
-                model, [segments[index][3] for index in batch], sample_rate, language
+                model,
+                [segments[index][3] for index in batch],
+                sample_rate,
+                language,
+                clean=custom_model.clean if custom_model is not None else clean_ruby_asr_text,
             )
             for index, text in zip(batch, batch_texts):
                 texts[index] = text
@@ -666,7 +876,7 @@ def transcribe_ipus(
                     if whisper_device != "cuda" or not _is_cuda_device_ordinal_error(error):
                         raise
                     if fallback_cpu_model is None:
-                        fallback_cpu_model = WhisperModel(model_name, device="cpu")
+                        fallback_cpu_model = WhisperModel(whisper_model_name, device="cpu")
                     texts[segment_index] = _transcribe_segment_text(
                         fallback_cpu_model, tmp_path, beam_size, language
                     )
@@ -674,7 +884,11 @@ def transcribe_ipus(
                 if os.path.exists(tmp_path):
                     os.remove(tmp_path)
             report_transcription_progress(segment_index + 1)
+        if custom_model is not None:
+            texts = [custom_model.clean(text) for text in texts]
 
+    if custom_model is not None:
+        _warn_leftover_tags(texts, custom_model)
     for (speaker, speech_start, speech_end, _), text in zip(segments, texts):
         text = normalize_ipu_text(text)
         if not text:
@@ -699,7 +913,7 @@ def transcribe_media_to_ipu_csv(
     input_path: str | Path,
     output_dir: str | Path | None = None,
     model_name: str = DEFAULT_MODEL_NAME,
-    beam_size: int = 5,
+    beam_size: int | None = None,
     pause_threshold_ms: int = DEFAULT_PAUSE_THRESHOLD_MS,
     device: str | None = None,
     device_index: int | None = None,

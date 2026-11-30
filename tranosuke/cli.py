@@ -15,6 +15,7 @@ from tranosuke.transcription import (
     DEFAULT_MIN_IPU_MS,
     DEFAULT_MODEL_NAME,
     QWEN_ASR_MODELS,
+    find_custom_asr_models,
     normalize_ipu_table,
     transcribe_media_to_ipu_csv,
 )
@@ -23,7 +24,7 @@ from tranosuke.transcription import (
 MODEL_NAME_HELP = (
     "Whisper のモデル名（turbo, large-v3 など）、または "
     + " / ".join(QWEN_ASR_MODELS)
-    + "（Ruby-ASR。--beam-size は使わない）。既定は "
+    + "（Ruby-ASR。--beam-size は使わない）、または自分のモデルの名前（tranosuke models で一覧）。既定は "
     + DEFAULT_MODEL_NAME
 )
 
@@ -61,7 +62,7 @@ def build_parser() -> argparse.ArgumentParser:
     transcribe_parser.add_argument("input_path")
     transcribe_parser.add_argument("--output-dir")
     transcribe_parser.add_argument("--model-name", default=DEFAULT_MODEL_NAME, help=MODEL_NAME_HELP)
-    transcribe_parser.add_argument("--beam-size", type=int, default=5)
+    transcribe_parser.add_argument("--beam-size", type=int, default=None, help="Whisper のビーム幅（既定 5。自分のモデルは tranosuke.yaml の beam_size）")
     transcribe_parser.add_argument("--pause-threshold-ms", type=int, default=200)
     transcribe_parser.add_argument("--segment-buffer", type=float, default=0.1)
     transcribe_parser.add_argument("--min-ipu-ms", type=int, default=DEFAULT_MIN_IPU_MS)
@@ -94,7 +95,7 @@ def build_parser() -> argparse.ArgumentParser:
     corpus_parser.add_argument("input_path")
     corpus_parser.add_argument("--output-dir")
     corpus_parser.add_argument("--model-name", default=DEFAULT_MODEL_NAME, help=MODEL_NAME_HELP)
-    corpus_parser.add_argument("--beam-size", type=int, default=5)
+    corpus_parser.add_argument("--beam-size", type=int, default=None, help="Whisper のビーム幅（既定 5。自分のモデルは tranosuke.yaml の beam_size）")
     corpus_parser.add_argument("--pause-threshold-ms", type=int, default=200)
     corpus_parser.add_argument("--segment-buffer", type=float, default=0.1)
     corpus_parser.add_argument("--min-ipu-ms", type=int, default=DEFAULT_MIN_IPU_MS)
@@ -103,6 +104,8 @@ def build_parser() -> argparse.ArgumentParser:
     corpus_parser.add_argument("--device", choices=["cpu", "cuda", "mps"], default=None)
     corpus_parser.add_argument("--device-index", type=int, default=None)
     corpus_parser.add_argument("--denoise", action="store_true")
+
+    subparsers.add_parser("models", help="使える書き起こしモデル（自分のモデルを含む）を一覧する")
 
     gui_parser = subparsers.add_parser("gui")
     gui_parser.add_argument("--port", type=int, default=None)
@@ -120,6 +123,22 @@ def main(argv: list[str] | None = None) -> int:
         paths = initialize_app()
         print(paths.cache_dir)
         return 0
+
+    if args.command == "models":
+        print("組み込みのモデル:")
+        for name in QWEN_ASR_MODELS:
+            print(f"  {name}")
+        print("  Whisper のモデル名（turbo, large-v3 など）")
+        errors: list[str] = []
+        custom_models = find_custom_asr_models(errors)
+        print("自分のモデル:" if custom_models else "自分のモデル: なし")
+        for model in custom_models.values():
+            print(f"  {model.name}  {model.label}（{model.backend}、{model.path}）")
+        if errors:
+            print("読み込めなかった自分のモデル:")
+            for error in errors:
+                print(f"  {error}")
+        return 1 if errors else 0
 
     if args.command == "token":
         save_huggingface_token(args.value)

@@ -35,7 +35,7 @@ def build_corpus(
     output_dir: str | Path | None = None,
     use_denoise: bool = False,
     model_name: str = DEFAULT_MODEL_NAME,
-    beam_size: int = 5,
+    beam_size: int | None = None,
     pause_threshold_ms: int = 200,
     device: str | None = None,
     device_index: int | None = None,

@@ -11,7 +11,7 @@ from tranosuke.corpus import build_corpus
 from tranosuke.denoise import denoise_media
 from tranosuke.media import convert_media_to_wavs
 from tranosuke.morphology import analyze_ipu_csv
-from tranosuke.transcription import DEFAULT_MIN_IPU_MS, transcribe_media_to_ipu_csv
+from tranosuke.transcription import DEFAULT_MIN_IPU_MS, find_custom_asr_models, transcribe_media_to_ipu_csv
 
 
 _FAULT_LOG_FILE = None
@@ -23,6 +23,22 @@ QUALITY_OPTIONS = {
     "Whisper turbo（スピード優先）": {"model_name": "turbo", "beam_size": 5},
     "Whisper large-v3（クオリティ優先）": {"model_name": "large-v3", "beam_size": 10},
 }
+
+
+def _quality_options() -> dict[str, dict]:
+    """組み込みのモデルに、自分のモデル（models/ などに tranosuke.yaml を置いたもの）を加える。"""
+    options = dict(QUALITY_OPTIONS)
+    for model in find_custom_asr_models().values():
+        options[f"{model.label}（自分のモデル: {model.name}）"] = {"model_name": model.name, "beam_size": model.beam_size}
+    return options
+
+
+def _custom_model_errors() -> None:
+    """tranosuke.yaml の書き間違いなどで読めなかった自分のモデルがあれば知らせる。"""
+    errors: list[str] = []
+    find_custom_asr_models(errors)
+    for error in errors:
+        st.warning(f"読み込めなかった自分のモデル: {error}")
 
 
 def _ensure_startup_assets() -> None:
@@ -130,7 +146,9 @@ def _denoise_tab() -> None:
 def _transcription_tab() -> None:
     st.subheader("話者分離と IPU 書き起こし")
     input_path = st.text_input("入力ファイル", key="transcribe_input")
-    quality = st.radio("書き起こしモデル", list(QUALITY_OPTIONS), key="transcribe_quality")
+    quality_options = _quality_options()
+    quality = st.radio("書き起こしモデル", list(quality_options), key="transcribe_quality")
+    _custom_model_errors()
     segment_buffer_s = st.number_input(
         "話者区間の前後バッファ 秒",
         min_value=0.0,
@@ -167,7 +185,7 @@ def _transcription_tab() -> None:
     )
     device, device_index = _device_selector("transcribe_device")
     if st.button("書き起こす", key="transcribe_run"):
-        options = QUALITY_OPTIONS[quality]
+        options = quality_options[quality]
         progress_callback, _, _ = _streamlit_progress()
         csv_path, _ = transcribe_media_to_ipu_csv(
             input_path,
@@ -223,7 +241,9 @@ def _alignment_tab() -> None:
 def _corpus_tab() -> None:
     st.subheader("コーパスを一括作成")
     input_path = st.text_input("入力ファイル", key="corpus_input")
-    quality = st.radio("書き起こしモデル", list(QUALITY_OPTIONS), key="corpus_quality")
+    quality_options = _quality_options()
+    quality = st.radio("書き起こしモデル", list(quality_options), key="corpus_quality")
+    _custom_model_errors()
     use_denoise = st.checkbox("先にノイズ低減を行う", value=False, key="corpus_denoise")
     segment_buffer_s = st.number_input(
         "話者区間の前後バッファ 秒",
@@ -261,7 +281,7 @@ def _corpus_tab() -> None:
     )
     device, device_index = _device_selector("corpus_device")
     if st.button("コーパスを作成", key="corpus_run"):
-        options = QUALITY_OPTIONS[quality]
+        options = quality_options[quality]
         progress_callback, _, _ = _streamlit_progress()
         try:
             result = build_corpus(
