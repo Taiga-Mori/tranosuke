@@ -189,6 +189,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     subparsers.add_parser("models", help="使える書き起こしモデル（自分のモデルを含む）を一覧する")
 
+    check_parser = subparsers.add_parser(
+        "check-model", help="自分のモデル（tranosuke.yaml を置いたフォルダ）を短い音声で試し、後処理の前後を並べる"
+    )
+    check_parser.add_argument("folder", help="tranosuke.yaml を置いたモデルのフォルダ")
+    check_parser.add_argument("audio", nargs="*", help="試す音声（省くと sample/sample.wav）")
+    check_parser.add_argument("--max-seconds", type=float, default=60.0, help="各音声の先頭から何秒まで使うか（既定 60）")
+    check_parser.add_argument("--chunk-seconds", type=float, default=10.0, help="区切る長さ（秒、既定 10）")
+    check_parser.add_argument("--device", choices=["cpu", "cuda", "mps"], default=None)
+    check_parser.add_argument("--device-index", type=int, default=None)
+
     gui_parser = subparsers.add_parser("gui")
     gui_parser.add_argument("--port", type=int, default=None)
     return parser
@@ -248,6 +258,35 @@ def main(argv: list[str] | None = None) -> int:
             for error in errors:
                 print(f"  {error}")
         return 1 if errors else 0
+
+    if args.command == "check-model":
+        from tranosuke.check_model import check_custom_model
+
+        model, results = check_custom_model(
+            args.folder,
+            args.audio,
+            device=args.device,
+            device_index=args.device_index,
+            chunk_seconds=args.chunk_seconds,
+            max_seconds=args.max_seconds,
+        )
+        print(f"モデル: {model.name}（{model.label}、{model.backend}、{model.path}）")
+        if model.postprocess:
+            print("後処理:")
+            for number, (kind, pattern, replacement) in enumerate(model.postprocess, start=1):
+                extra = f" → {replacement!r}" if kind == "replace" else ""
+                print(f"  {number}. {kind} {pattern.pattern!r}{extra}")
+        else:
+            print("後処理: なし")
+        for result in results:
+            print(f"--- {Path(result.source).name} {result.start:.1f}〜{result.end:.1f} 秒")
+            print(f"  生の出力: {result.raw}")
+            print(f"  後処理後: {result.cleaned}")
+            if result.has_leftover:
+                print("  注意: 後処理のあとに括弧などが残っています（形態素解析ではタグの文字だけが残ります）")
+        leftovers = sum(result.has_leftover for result in results)
+        print(f"{len(results)} 区間を書き起こしました。括弧などが残った区間: {leftovers}")
+        return 1 if leftovers else 0
 
     if args.command == "token":
         save_huggingface_token(args.value)

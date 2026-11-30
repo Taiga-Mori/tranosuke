@@ -544,3 +544,20 @@ def test_mora_kana_uses_long_vowel_mark():
     )
     # 同じ母音が続けば「ー」、違う母音（ア→イ）はそのまま
     assert "".join(build_mora_alignment(df_phon, timecode_digits=3)["kana"]) == "ソーナンダーイ"
+
+
+def test_check_custom_model(tmp_path, monkeypatch):
+    import numpy as np
+    import tranosuke.check_model as check_model
+
+    folder = _write_custom_model(tmp_path / "mine", "backend: qwen3-asr\npostprocess:\n  - remove: '\\(L\\)'\n")
+    audio = tmp_path / "talk.wav"
+    sf.write(audio, np.zeros(int(16000 * 25), dtype="float32"), 16000)
+    outputs = iter(["うん(L)そう", "(F えー)", "はい"])
+    monkeypatch.setattr(check_model, "_transcribe_raw", lambda model, chunks, *args: [next(outputs) for _ in chunks])
+
+    model, results = check_model.check_custom_model(folder, [audio], chunk_seconds=10, max_seconds=60)
+    assert model.name == "mine"
+    assert [(r.start, r.end) for r in results] == [(0.0, 10.0), (10.0, 20.0), (20.0, 25.0)]
+    assert [r.cleaned for r in results] == ["うんそう", "(F えー)", "はい"]
+    assert [r.has_leftover for r in results] == [False, True, False]
