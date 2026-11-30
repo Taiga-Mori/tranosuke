@@ -128,6 +128,12 @@ TAB_HELP = {
         "結果は IPU.csv（話者・開始と終了の時刻・書き起こし）に保存します。"
         "1人1マイクで録った音声は、話者分離の代わりにマイクごとに書き起こします。"
     ),
+    "editing": (
+        "書き起こし（IPU.csv）を表で確かめて直します。IPU を選ぶとその部分の音声を聞けます。"
+        "話者・時刻・書き起こしを直したり、行を足したり消したりできます。"
+        "保存すると元の IPU.csv は日時付きで控えを残し、形態素解析・アラインメント・書き出しをやり直せます。"
+        "数字や記号は、形態素解析で扱えるように読みに直して保存します（例: 3時 → 三時）。"
+    ),
     "morphology": (
         "IPU.csv の書き起こしを単語（形態素）に区切り、品詞・読み・音素を付けます（MeCab と UniDic-CSJ）。"
         "結果は morpheme.csv に保存します。"
@@ -493,7 +499,7 @@ def _queue_status() -> None:
             for job in jobs
         ],
         hide_index=True,
-        use_container_width=True,
+        width="stretch",
     )
 
 
@@ -545,6 +551,76 @@ def _show_stats(output_dir: Path) -> None:
             st.dataframe(pd.read_csv(path, encoding="utf-8_sig").rename(columns=columns), hide_index=True)
 
 
+def _editing_tab() -> None:
+    from tranosuke.editing import ipu_audio, load_ipus, redo_analysis, save_ipus
+
+    st.subheader("書き起こしを確かめて直す")
+    _tab_help("editing")
+    output_dir = st.text_input("作業用フォルダ（IPU.csv があるフォルダ）", key="editing_dir")
+    if st.button("読み込む", key="editing_load"):
+        try:
+            st.session_state["editing_table"] = load_ipus(output_dir)
+            st.session_state["editing_loaded_dir"] = output_dir
+        except Exception as error:
+            _show_error(error)
+            return
+    table = st.session_state.get("editing_table")
+    if table is None or st.session_state.get("editing_loaded_dir") != output_dir:
+        return
+
+    edited = st.data_editor(
+        table[["speaker", "startTime", "endTime", "IPU"]],
+        num_rows="dynamic",
+        width="stretch",
+        key="editing_editor",
+        column_config={
+            "speaker": st.column_config.TextColumn("話者", required=True),
+            "startTime": st.column_config.NumberColumn("開始（秒）", format="%.3f", required=True),
+            "endTime": st.column_config.NumberColumn("終了（秒）", format="%.3f", required=True),
+            "IPU": st.column_config.TextColumn("書き起こし", width="large"),
+        },
+    )
+    if len(edited):
+        choices = list(range(len(edited)))
+        row_index = st.selectbox(
+            "聞く IPU",
+            choices,
+            format_func=lambda i: f"{i + 1}: {edited.iloc[i]['speaker']} {float(edited.iloc[i]['startTime']):.2f}秒 {edited.iloc[i]['IPU']}",
+            key="editing_listen",
+        )
+        row = edited.iloc[row_index]
+        try:
+            audio, sample_rate = ipu_audio(output_dir, str(row["speaker"]), float(row["startTime"]), float(row["endTime"]))
+            st.audio(audio, sample_rate=sample_rate)
+        except Exception as error:
+            st.warning(f"音声を読めませんでした: {error}")
+
+    save_column, redo_column = st.columns(2)
+    with save_column:
+        save = st.button("保存する", key="editing_save")
+    with redo_column:
+        redo = st.button("保存して、形態素解析とアラインメントをやり直す", key="editing_redo", type="primary")
+    if save or redo:
+        to_save = edited.copy()
+        to_save["filename"] = table["filename"].iloc[0] if len(table) else ""
+        try:
+            ipu_path, backup = save_ipus(output_dir, to_save)
+        except Exception as error:
+            _show_error(error)
+            return
+        st.session_state["editing_table"] = load_ipus(output_dir)
+        st.success(f"保存しました: {ipu_path}" + (f"（元のファイルの控え: {backup.name}）" if backup else ""))
+        if redo:
+            progress_callback, _, _ = _streamlit_progress()
+            try:
+                redo_analysis(output_dir, progress_callback=progress_callback)
+            except Exception as error:
+                _show_error(error)
+                return
+            st.success("形態素解析・アラインメント・書き出しをやり直しました。")
+            _show_stats(Path(output_dir).expanduser())
+
+
 def _export_tab() -> None:
     st.subheader("ELAN・Praat・会話分析の書式に書き出す")
     _tab_help("export")
@@ -591,24 +667,22 @@ def main() -> None:
         _save_token_form()
 
     tabs = st.tabs(
-        ["wav変換", "ノイズ低減", "IPU書き起こし", "形態素解析", "アラインメント", "書き出し", "コーパス作成", "キュー"]
+        ["wav変換", "ノイズ低減", "IPU書き起こし", "書き起こしの修正", "形態素解析", "アラインメント", "書き出し", "コーパス作成", "キュー"]
     )
-    with tabs[0]:
-        _conversion_tab()
-    with tabs[1]:
-        _denoise_tab()
-    with tabs[2]:
-        _transcription_tab()
-    with tabs[3]:
-        _morphology_tab()
-    with tabs[4]:
-        _alignment_tab()
-    with tabs[5]:
-        _export_tab()
-    with tabs[6]:
-        _corpus_tab()
-    with tabs[7]:
-        _queue_tab()
+    tab_functions = [
+        _conversion_tab,
+        _denoise_tab,
+        _transcription_tab,
+        _editing_tab,
+        _morphology_tab,
+        _alignment_tab,
+        _export_tab,
+        _corpus_tab,
+        _queue_tab,
+    ]
+    for tab, tab_function in zip(tabs, tab_functions):
+        with tab:
+            tab_function()
 
 
 if __name__ == "__main__":

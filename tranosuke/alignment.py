@@ -469,9 +469,14 @@ def build_mora_alignment(df_phon: pd.DataFrame, timecode_digits: int) -> pd.Data
     for _, group in df_phon.groupby("IPUID", sort=False):
         group = group.sort_values("startTime")
         phonemes = group["phoneme"].astype(str).tolist()
+        previous_vowel = None
         for indices in _group_moras(phonemes):
             part = group.iloc[indices]
             mora_phonemes = [phonemes[index] for index in indices]
+            # 直前のモーラと同じ母音だけのモーラは、発音形（UniDic）と同じく長音「ー」と書く（ソオ → ソー）
+            vowel = mora_phonemes[-1] if mora_phonemes[-1] in VOWEL_PHONEMES else None
+            kana = "ー" if len(mora_phonemes) == 1 and vowel is not None and vowel == previous_vowel else phonemes_to_katakana(mora_phonemes)
+            previous_vowel = vowel
             rows.append(
                 [
                     part["filename"].iloc[0],
@@ -480,7 +485,7 @@ def build_mora_alignment(df_phon: pd.DataFrame, timecode_digits: int) -> pd.Data
                     float(part["startTime"].iloc[0]),
                     float(part["endTime"].iloc[-1]),
                     "".join(mora_phonemes),
-                    phonemes_to_katakana(mora_phonemes),
+                    kana,
                     " ".join(mora_phonemes),
                     bool(part["aligned"].all()),
                 ]

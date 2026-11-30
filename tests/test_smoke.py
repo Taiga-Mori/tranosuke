@@ -495,3 +495,52 @@ def test_compute_stats():
     # mora.csv が無くても動く
     speakers, _ = compute_stats(df_ipu)
     assert speakers["moras_per_s"].isna().all()
+
+
+def test_edit_and_save_ipus(tmp_path):
+    import json
+    import numpy as np
+    from tranosuke.editing import ipu_audio, load_ipus, save_ipus, validate_ipus
+
+    sf.write(tmp_path / "talk_mono.wav", np.linspace(-0.5, 0.5, 16000 * 12).astype("float32"), 16000)
+    (tmp_path / "recording.json").write_text(
+        json.dumps({"mixed_wav": str(tmp_path / "talk_mono.wav"), "speakers": {}}), encoding="utf-8"
+    )
+    pd.DataFrame(
+        {"filename": "talk_mono", "speaker": ["A", "B"], "tier": ["IPU_A", "IPU_B"], "IPUID": ["001000A", "002000B"],
+         "startTime": [1.0, 2.0], "endTime": [1.5, 3.0], "IPU": ["こんにちは", "ええと"]}
+    ).to_csv(tmp_path / "IPU.csv", index=False, encoding="utf-8_sig")
+
+    df = load_ipus(tmp_path)
+    # 直す: 話者 B の時刻と書き起こし、行を足す、空になる行
+    df.loc[1, ["startTime", "IPU"]] = [2.25, "3時に"]
+    df = pd.concat([df, pd.DataFrame([{"filename": "", "speaker": "C", "startTime": 10.0, "endTime": 11.0, "IPU": "うん"},
+                                      {"filename": "", "speaker": "A", "startTime": 5.0, "endTime": 6.0, "IPU": "、"}])])
+    ipu_path, backup = save_ipus(tmp_path, df)
+    assert backup is not None and backup.exists() and "IPU.csv." in backup.name
+    saved = pd.read_csv(ipu_path, encoding="utf-8_sig")
+    assert saved["IPU"].tolist() == ["こんにちは", "三時に", "うん"]  # 正規化し、空になった行は除く
+    assert saved["IPUID"].tolist() == ["001000A", "002250B", "010000C"]
+    assert saved["tier"].tolist() == ["IPU_A", "IPU_B", "IPU_C"]
+    assert set(saved["filename"]) == {"talk_mono"}
+
+    bad = load_ipus(tmp_path)
+    bad.loc[0, "endTime"] = 0.5
+    assert validate_ipus(bad) and "1 行目" in validate_ipus(bad)[0]
+    with pytest.raises(ValueError):
+        save_ipus(tmp_path, bad)
+
+    audio, sample_rate = ipu_audio(tmp_path, "A", 1.0, 1.5)
+    assert sample_rate == 16000 and len(audio) == int(0.7 * 16000)
+
+
+def test_mora_kana_uses_long_vowel_mark():
+    from tranosuke.alignment import build_mora_alignment
+
+    phonemes = "s o o n a N d a a i".split()
+    df_phon = pd.DataFrame(
+        {"filename": "f", "speaker": "A", "IPUID": "001000A", "startTime": [0.1 * i for i in range(len(phonemes))],
+         "endTime": [0.1 * (i + 1) for i in range(len(phonemes))], "phoneme": phonemes, "aligned": True}
+    )
+    # 同じ母音が続けば「ー」、違う母音（ア→イ）はそのまま
+    assert "".join(build_mora_alignment(df_phon, timecode_digits=3)["kana"]) == "ソーナンダーイ"
