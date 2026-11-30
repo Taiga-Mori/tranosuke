@@ -79,6 +79,16 @@ def _recording_inputs(key: str) -> tuple[str | list[str], str, bool]:
     return inputs, mode, remove_bleed
 
 
+def _context_input(key: str) -> str:
+    return st.text_area(
+        "文脈（任意）",
+        key=f"{key}_context",
+        placeholder="例: 歯磨きについての雑談。フッ素、歯間ブラシ、山田先生",
+        help="話題や、人名・地名・専門用語などを書いておくと、書き起こしの手がかりになります（Ruby-ASR などの Qwen3-ASR 系と Whisper）。"
+        "書いた言葉に引っぱられて、言っていない語が出ることもあるので、短く必要なものだけにしてください。",
+    )
+
+
 def _show_recording_info(output_dir: Path) -> None:
     description = describe_recording_info(output_dir)
     if description:
@@ -258,6 +268,7 @@ def _transcription_tab() -> None:
     quality_options = _quality_options()
     quality = st.radio("書き起こしモデル", list(quality_options), key="transcribe_quality")
     _custom_model_errors()
+    context = _context_input("transcribe")
     segment_buffer_s = st.number_input(
         "話者区間の前後バッファ 秒",
         min_value=0.0,
@@ -305,6 +316,7 @@ def _transcription_tab() -> None:
         min_ipu_ms=int(round(min_ipu_s * 1000)),
         single_speaker=single_speaker,
         normalize_volume=normalize_volume,
+        context=context,
     )
     run_column, queue_column = st.columns(2)
     with queue_column:
@@ -368,6 +380,7 @@ def _corpus_tab() -> None:
     quality_options = _quality_options()
     quality = st.radio("書き起こしモデル", list(quality_options), key="corpus_quality")
     _custom_model_errors()
+    context = _context_input("corpus")
     use_denoise = st.checkbox("先にノイズ低減を行う", value=False, key="corpus_denoise")
     segment_buffer_s = st.number_input(
         "話者区間の前後バッファ 秒",
@@ -417,6 +430,7 @@ def _corpus_tab() -> None:
         min_ipu_ms=int(round(min_ipu_s * 1000)),
         single_speaker=single_speaker,
         normalize_volume=normalize_volume,
+        context=context,
     )
     run_column, queue_column = st.columns(2)
     with queue_column:

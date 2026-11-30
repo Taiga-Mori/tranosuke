@@ -438,3 +438,33 @@ def test_job_queue_lock_and_interrupted_jobs(tmp_path, monkeypatch):
     job_queue.retry_job(job["id"])
     assert job_queue.run_queue() == 0
     assert job_queue.read_job(job["id"])["status"] == "waiting"
+
+
+def test_context_is_passed_to_asr(tmp_path):
+    import numpy as np
+    from types import SimpleNamespace
+
+    from tranosuke.cli import _pipeline_options, build_parser
+    from tranosuke.transcription import DEFAULT_FILLER_PROMPT, _transcribe_qwen_asr_batch, whisper_initial_prompt
+
+    class FakeQwen:
+        def transcribe(self, audio, context, language):
+            self.context, self.language = context, language
+            return [SimpleNamespace(text="フッ素[ふっそ]") for _ in audio]
+
+    model = FakeQwen()
+    texts = _transcribe_qwen_asr_batch(model, [np.zeros(1600)], 16000, "ja", context="  歯磨きの話。フッ素  ")
+    assert model.context == "歯磨きの話。フッ素" and model.language == "Japanese"
+    assert texts == ["フッ素"]
+
+    assert whisper_initial_prompt("") == DEFAULT_FILLER_PROMPT
+    assert whisper_initial_prompt("歯磨きの話") == "歯磨きの話\n" + DEFAULT_FILLER_PROMPT
+
+    context_file = tmp_path / "context.txt"
+    context_file.write_text("山田先生、歯間ブラシ", encoding="utf-8")
+    args = build_parser().parse_args(["corpus", "talk.wav", "--context-file", str(context_file)])
+    assert _pipeline_options(args, corpus=True)["context"] == "山田先生、歯間ブラシ"
+    args = build_parser().parse_args(["transcribe", "talk.wav", "--context", "フッ素"])
+    assert _pipeline_options(args, corpus=False)["context"] == "フッ素"
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["transcribe", "talk.wav", "--context", "a", "--context-file", str(context_file)])

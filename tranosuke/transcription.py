@@ -581,18 +581,25 @@ def _merge_speech_chunks(
     return merged
 
 
+def whisper_initial_prompt(context: str = "") -> str:
+    """Whisper に渡す書き出しの指示。文脈（話題・固有名詞など）があれば、フィラーの例の前に付ける。"""
+    context = (context or "").strip()
+    return f"{context}\n{DEFAULT_FILLER_PROMPT}" if context else DEFAULT_FILLER_PROMPT
+
+
 def _transcribe_segment_text(
     model: WhisperModel,
     tmp_path: str,
     beam_size: int,
     language: str,
+    context: str = "",
 ) -> str:
     segments, _ = model.transcribe(
         tmp_path,
         beam_size=beam_size,
         word_timestamps=False,
         language=language,
-        initial_prompt=DEFAULT_FILLER_PROMPT,
+        initial_prompt=whisper_initial_prompt(context),
     )
     return "".join(segment.text.strip() for segment in segments if segment.text).strip()
 
@@ -657,10 +664,17 @@ def clean_ruby_asr_text(text: str) -> str:
 
 
 def _transcribe_qwen_asr_batch(
-    model, audios: list[np.ndarray], sample_rate: int, language: str, clean: Callable[[str], str] = clean_ruby_asr_text
+    model,
+    audios: list[np.ndarray],
+    sample_rate: int,
+    language: str,
+    clean: Callable[[str], str] = clean_ruby_asr_text,
+    context: str = "",
 ) -> list[str]:
+    # context（話題・固有名詞など）は、Qwen3-ASR の system の発言として渡される
     results = model.transcribe(
         audio=[(audio.astype("float32", copy=False), sample_rate) for audio in audios],
+        context=(context or "").strip(),
         language=QWEN_ASR_LANGUAGES.get(language, language),
     )
     return [clean(result.text) for result in results]
@@ -750,6 +764,7 @@ def transcribe_ipus(
     min_ipu_ms: int = DEFAULT_MIN_IPU_MS,
     single_speaker: bool = False,
     models: TranscriptionModels | None = None,
+    context: str = "",
 ) -> pd.DataFrame:
     """
     Perform diarization and whisper transcription, then group words into IPUs.
@@ -900,6 +915,7 @@ def transcribe_ipus(
                 sample_rate,
                 language,
                 clean=custom_model.clean if custom_model is not None else clean_ruby_asr_text,
+                context=context,
             )
             for index, text in zip(batch, batch_texts):
                 texts[index] = text
@@ -912,14 +928,14 @@ def transcribe_ipus(
             try:
                 sf.write(tmp_path, chunk_audio, sample_rate)
                 try:
-                    texts[segment_index] = _transcribe_segment_text(model, tmp_path, beam_size, language)
+                    texts[segment_index] = _transcribe_segment_text(model, tmp_path, beam_size, language, context)
                 except RuntimeError as error:
                     if whisper_device != "cuda" or not _is_cuda_device_ordinal_error(error):
                         raise
                     if fallback_cpu_model is None:
                         fallback_cpu_model = WhisperModel(whisper_model_name, device="cpu")
                     texts[segment_index] = _transcribe_segment_text(
-                        fallback_cpu_model, tmp_path, beam_size, language
+                        fallback_cpu_model, tmp_path, beam_size, language, context
                     )
             finally:
                 if os.path.exists(tmp_path):
@@ -965,6 +981,7 @@ def transcribe_recording(
     progress_callback: ProgressCallback | None = None,
     min_ipu_ms: int = DEFAULT_MIN_IPU_MS,
     single_speaker: bool = False,
+    context: str = "",
 ) -> pd.DataFrame:
     """prepare_recording でそろえた録音を書き起こす。
 
@@ -977,6 +994,7 @@ def transcribe_recording(
         language=language,
         segment_buffer_s=segment_buffer_s,
         min_ipu_ms=min_ipu_ms,
+        context=context,
     )
     if not prepared.per_speaker:
         return transcribe_ipus(
@@ -1027,6 +1045,7 @@ def transcribe_media_to_ipu_csv(
     normalize_volume: bool = False,
     recording_mode: str = "auto",
     remove_bleed: bool = True,
+    context: str = "",
 ) -> tuple[Path, pd.DataFrame]:
     """
     Convert media to wav if needed, transcribe it, and save IPU.csv.
@@ -1062,6 +1081,7 @@ def transcribe_media_to_ipu_csv(
         progress_callback=transcribe_progress,
         min_ipu_ms=min_ipu_ms,
         single_speaker=single_speaker,
+        context=context,
     )
     csv_path = prepared.output_dir / "IPU.csv"
     _report_progress(progress_callback, 0.98, "CSVへ保存しています")

@@ -37,6 +37,7 @@ from tranosuke.transcription import (
 INPUT_HELP = "入力ファイル。話者ごとに別々のファイルなら、話者の順にすべて並べる（--recording files）"
 RECORDING_HELP = "録り方: " + " / ".join(f"{key}（{label}）" for key, label in RECORDING_MODES.items()) + "。既定は auto"
 BLEED_HELP = "1人1マイクのとき、ほかの人の声の回り込みを取り除かない"
+CONTEXT_HELP = "書き起こしの手がかりにする文脈（話題、人名・地名・専門用語など）。例: \"歯磨きの話。フッ素、歯間ブラシ\""
 
 MODEL_NAME_HELP = (
     "Whisper のモデル名（turbo, large-v3 など）、または "
@@ -61,6 +62,9 @@ def _add_pipeline_arguments(parser: argparse.ArgumentParser, corpus: bool = Fals
     parser.add_argument("--normalize-volume", action="store_true")
     parser.add_argument("--device", choices=["cpu", "cuda", "mps"], default=None)
     parser.add_argument("--device-index", type=int, default=None)
+    context = parser.add_mutually_exclusive_group()
+    context.add_argument("--context", default="", help=CONTEXT_HELP)
+    context.add_argument("--context-file", default=None, help="文脈を書いたテキストファイル（--context の代わり）")
     if corpus:
         parser.add_argument("--denoise", action="store_true", help="ノイズを低減する（コーパス作成のみ）")
 
@@ -80,6 +84,7 @@ def _pipeline_options(args: argparse.Namespace, corpus: bool) -> dict:
         min_ipu_ms=args.min_ipu_ms,
         single_speaker=args.single_speaker,
         normalize_volume=args.normalize_volume,
+        context=Path(args.context_file).read_text(encoding="utf-8") if args.context_file else args.context,
     )
     if corpus:
         options["use_denoise"] = args.denoise

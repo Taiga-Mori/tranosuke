@@ -49,6 +49,7 @@ def build_corpus(
     normalize_volume: bool = False,
     recording_mode: str = "auto",
     remove_bleed: bool = True,
+    context: str = "",
 ) -> CorpusBuildResult:
     """
     Run the end-to-end corpus pipeline from media input to CSV outputs.
@@ -85,6 +86,7 @@ def build_corpus(
         progress_callback=transcribe_progress,
         min_ipu_ms=min_ipu_ms,
         single_speaker=single_speaker,
+        context=context,
     )
     _report_progress(progress_callback, 0.68, "形態素解析を実行しています")
     df_morph = analyze_ipus(df_ipu)
