@@ -365,3 +365,76 @@ def test_export_annotations(tmp_path):
     assert body[1].endswith("B: [うん")
     assert body[2].strip() == "(0.5)"
     assert body[3].endswith("A: そう")
+
+
+def _use_queue_dir(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    import tranosuke.job_queue as job_queue
+
+    monkeypatch.setattr(job_queue, "get_app_paths", lambda: SimpleNamespace(cache_dir=tmp_path / "cache"))
+    return job_queue
+
+
+def test_job_queue_runs_jobs_in_order(tmp_path, monkeypatch):
+    job_queue = _use_queue_dir(monkeypatch, tmp_path)
+    audio = tmp_path / "talk.wav"
+    sf.write(audio, [0.0] * 1600, 16000)
+
+    with pytest.raises(FileNotFoundError):
+        job_queue.add_job("corpus", str(tmp_path / "missing.wav"))
+    with pytest.raises(ValueError):
+        job_queue.add_job("unknown", str(audio))
+    ids = [job_queue.add_job("corpus", str(audio), {"model_name": f"m{i}"})["id"] for i in range(3)]
+    assert [job["id"] for job in job_queue.list_jobs()] == ids
+
+    handled = []
+
+    def fake_run(job):
+        handled.append(job["options"]["model_name"])
+        if job["options"]["model_name"] == "m1":
+            raise RuntimeError("こわれた")
+        job["result_dir"] = str(tmp_path)
+
+    monkeypatch.setattr(job_queue, "_run_job", fake_run)
+    assert job_queue.run_queue() == 3
+    # 1 件失敗しても次へ進む
+    assert handled == ["m0", "m1", "m2"]
+    statuses = {job["id"]: job["status"] for job in job_queue.list_jobs()}
+    assert [statuses[i] for i in ids] == ["done", "failed", "done"]
+    failed = job_queue.read_job(ids[1])
+    assert "こわれた" in failed["error"]
+    assert "RuntimeError" in Path(failed["log"]).read_text(encoding="utf-8")
+    assert job_queue.worker_pid() is None  # ロックは外れている
+
+    job_queue.retry_job(ids[1])
+    assert job_queue.read_job(ids[1])["status"] == "waiting"
+    with pytest.raises(ValueError):
+        job_queue.retry_job(ids[0])
+    assert job_queue.clear_finished() == 2
+    job_queue.remove_job(ids[1])
+    assert job_queue.list_jobs() == []
+
+
+def test_job_queue_lock_and_interrupted_jobs(tmp_path, monkeypatch):
+    import os
+
+    job_queue = _use_queue_dir(monkeypatch, tmp_path)
+    audio = tmp_path / "talk.wav"
+    sf.write(audio, [0.0] * 1600, 16000)
+    job = job_queue.add_job("transcribe", str(audio))
+    # ワーカーが落ちて「処理中」のまま残ったジョブは、次の起動で「中断」になる
+    stuck = job_queue.read_job(job["id"])
+    stuck["status"] = "running"
+    job_queue._write_job(stuck)
+    # 動いていないプロセスのロックは無視する
+    job_queue._lock_path().write_text("999999999")
+    assert job_queue.worker_pid() is None
+    monkeypatch.setattr(job_queue, "_run_job", lambda job: None)
+    assert job_queue.run_queue() == 0
+    assert job_queue.read_job(job["id"])["status"] == "interrupted"
+    # 動いているワーカーがあれば、2 つ目は何もしない
+    job_queue._lock_path().write_text(str(os.getpid()))
+    job_queue.retry_job(job["id"])
+    assert job_queue.run_queue() == 0
+    assert job_queue.read_job(job["id"])["status"] == "waiting"

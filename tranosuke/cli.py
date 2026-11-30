@@ -12,6 +12,17 @@ from tranosuke.luu import build_luus_from_word_csv
 from tranosuke.media import convert_media_to_wavs
 from tranosuke.morphology import analyze_ipu_csv
 from tranosuke.export import EXPORT_FORMATS, export_annotations
+from tranosuke.job_queue import (
+    JOB_STATUSES,
+    JOB_TASKS,
+    add_job,
+    clear_finished,
+    list_jobs,
+    remove_job,
+    retry_job,
+    run_queue,
+    worker_pid,
+)
 from tranosuke.recording import RECORDING_MODES
 from tranosuke.transcription import (
     DEFAULT_MIN_IPU_MS,
@@ -33,6 +44,59 @@ MODEL_NAME_HELP = (
     + "（Ruby-ASR。--beam-size は使わない）、または自分のモデルの名前（tranosuke models で一覧）。既定は "
     + DEFAULT_MODEL_NAME
 )
+
+
+def _add_pipeline_arguments(parser: argparse.ArgumentParser, corpus: bool = False) -> None:
+    """IPU書き起こし・コーパス作成・キューへの登録で共通の引数。"""
+    parser.add_argument("input_path", nargs="+", help=INPUT_HELP)
+    parser.add_argument("--recording", choices=list(RECORDING_MODES), default="auto", help=RECORDING_HELP)
+    parser.add_argument("--no-bleed-removal", action="store_true", help=BLEED_HELP)
+    parser.add_argument("--output-dir")
+    parser.add_argument("--model-name", default=DEFAULT_MODEL_NAME, help=MODEL_NAME_HELP)
+    parser.add_argument("--beam-size", type=int, default=None, help="Whisper のビーム幅（既定 5。自分のモデルは tranosuke.yaml の beam_size）")
+    parser.add_argument("--pause-threshold-ms", type=int, default=200)
+    parser.add_argument("--segment-buffer", type=float, default=0.1)
+    parser.add_argument("--min-ipu-ms", type=int, default=DEFAULT_MIN_IPU_MS)
+    parser.add_argument("--single-speaker", action="store_true")
+    parser.add_argument("--normalize-volume", action="store_true")
+    parser.add_argument("--device", choices=["cpu", "cuda", "mps"], default=None)
+    parser.add_argument("--device-index", type=int, default=None)
+    if corpus:
+        parser.add_argument("--denoise", action="store_true", help="ノイズを低減する（コーパス作成のみ）")
+
+
+def _pipeline_options(args: argparse.Namespace, corpus: bool) -> dict:
+    """引数を build_corpus / transcribe_media_to_ipu_csv のキーワード引数にする。"""
+    options = dict(
+        recording_mode=args.recording,
+        remove_bleed=not args.no_bleed_removal,
+        output_dir=args.output_dir,
+        model_name=args.model_name,
+        beam_size=args.beam_size,
+        pause_threshold_ms=args.pause_threshold_ms,
+        device=args.device,
+        device_index=args.device_index,
+        segment_buffer_s=args.segment_buffer,
+        min_ipu_ms=args.min_ipu_ms,
+        single_speaker=args.single_speaker,
+        normalize_volume=args.normalize_volume,
+    )
+    if corpus:
+        options["use_denoise"] = args.denoise
+    return options
+
+
+def _print_jobs() -> None:
+    jobs = list_jobs()
+    if not jobs:
+        print("ジョブはありません")
+    for job in jobs:
+        status = JOB_STATUSES.get(job["status"], job["status"])
+        progress = f" {int(job['progress'] * 100)}% {job['message']}" if job["status"] == "running" else ""
+        error = f"  {job['error']}" if job.get("error") else ""
+        print(f"{job['id']}  {status}{progress}  {JOB_TASKS[job['task']]}  {' '.join(job['inputs'])}{error}")
+    pid = worker_pid()
+    print(f"ワーカー: 動いています（プロセス {pid}）" if pid else "ワーカー: 止まっています", file=sys.stderr)
 
 
 def _input_paths(paths: list[str]) -> str | list[str]:
@@ -70,19 +134,7 @@ def build_parser() -> argparse.ArgumentParser:
     denoise_parser.add_argument("--output-dir")
 
     transcribe_parser = subparsers.add_parser("transcribe")
-    transcribe_parser.add_argument("input_path", nargs="+", help=INPUT_HELP)
-    transcribe_parser.add_argument("--recording", choices=list(RECORDING_MODES), default="auto", help=RECORDING_HELP)
-    transcribe_parser.add_argument("--no-bleed-removal", action="store_true", help=BLEED_HELP)
-    transcribe_parser.add_argument("--output-dir")
-    transcribe_parser.add_argument("--model-name", default=DEFAULT_MODEL_NAME, help=MODEL_NAME_HELP)
-    transcribe_parser.add_argument("--beam-size", type=int, default=None, help="Whisper のビーム幅（既定 5。自分のモデルは tranosuke.yaml の beam_size）")
-    transcribe_parser.add_argument("--pause-threshold-ms", type=int, default=200)
-    transcribe_parser.add_argument("--segment-buffer", type=float, default=0.1)
-    transcribe_parser.add_argument("--min-ipu-ms", type=int, default=DEFAULT_MIN_IPU_MS)
-    transcribe_parser.add_argument("--single-speaker", action="store_true")
-    transcribe_parser.add_argument("--normalize-volume", action="store_true")
-    transcribe_parser.add_argument("--device", choices=["cpu", "cuda", "mps"], default=None)
-    transcribe_parser.add_argument("--device-index", type=int, default=None)
+    _add_pipeline_arguments(transcribe_parser)
 
     normalize_parser = subparsers.add_parser("normalize")
     normalize_parser.add_argument("ipu_csv")
@@ -105,20 +157,21 @@ def build_parser() -> argparse.ArgumentParser:
     luu_parser.add_argument("--output-dir")
 
     corpus_parser = subparsers.add_parser("corpus")
-    corpus_parser.add_argument("input_path", nargs="+", help=INPUT_HELP)
-    corpus_parser.add_argument("--recording", choices=list(RECORDING_MODES), default="auto", help=RECORDING_HELP)
-    corpus_parser.add_argument("--no-bleed-removal", action="store_true", help=BLEED_HELP)
-    corpus_parser.add_argument("--output-dir")
-    corpus_parser.add_argument("--model-name", default=DEFAULT_MODEL_NAME, help=MODEL_NAME_HELP)
-    corpus_parser.add_argument("--beam-size", type=int, default=None, help="Whisper のビーム幅（既定 5。自分のモデルは tranosuke.yaml の beam_size）")
-    corpus_parser.add_argument("--pause-threshold-ms", type=int, default=200)
-    corpus_parser.add_argument("--segment-buffer", type=float, default=0.1)
-    corpus_parser.add_argument("--min-ipu-ms", type=int, default=DEFAULT_MIN_IPU_MS)
-    corpus_parser.add_argument("--single-speaker", action="store_true")
-    corpus_parser.add_argument("--normalize-volume", action="store_true")
-    corpus_parser.add_argument("--device", choices=["cpu", "cuda", "mps"], default=None)
-    corpus_parser.add_argument("--device-index", type=int, default=None)
-    corpus_parser.add_argument("--denoise", action="store_true")
+    _add_pipeline_arguments(corpus_parser, corpus=True)
+
+    queue_parser = subparsers.add_parser("queue", help="複数の音声を登録して、順番に自動で処理する（キュー）")
+    queue_commands = queue_parser.add_subparsers(dest="queue_command", required=True)
+    queue_add = queue_commands.add_parser("add", help="ジョブを登録する（処理は queue run または GUI のキュー画面で始める）")
+    queue_add.add_argument("task", choices=list(JOB_TASKS), help="corpus（コーパス作成）か transcribe（IPU書き起こし）")
+    _add_pipeline_arguments(queue_add, corpus=True)
+    queue_commands.add_parser("list", help="ジョブを一覧する")
+    queue_run = queue_commands.add_parser("run", help="待ちのジョブを 1 件ずつ処理する（なくなったら終わる）")
+    queue_run.add_argument("--wait", action="store_true", help="待ちのジョブがなくなっても終わらず、新しいジョブを待つ")
+    queue_remove = queue_commands.add_parser("remove", help="ジョブを消す（処理中のものは消せない）")
+    queue_remove.add_argument("job_ids", nargs="+")
+    queue_retry = queue_commands.add_parser("retry", help="失敗・中断したジョブを待ちに戻す")
+    queue_retry.add_argument("job_ids", nargs="+")
+    queue_commands.add_parser("clear", help="完了・失敗・中断のジョブをまとめて消す")
 
     export_parser = subparsers.add_parser(
         "export", help="作業用フォルダの結果を ELAN（.eaf）・Praat（.TextGrid）・会話分析の書式に書き出す"
@@ -140,8 +193,30 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if args.command in {"morph", "align", "luu", "corpus", "gui"}:
+    if args.command in {"morph", "align", "luu", "corpus", "gui"} or (
+        args.command == "queue" and args.queue_command == "run"
+    ):
+        # キューのワーカーでは、ノイズ低減を使うジョブがそのときに準備する
         initialize_app(include_denoise=args.command == "corpus" and getattr(args, "denoise", False))
+
+    if args.command == "queue":
+        if args.queue_command == "add":
+            job = add_job(args.task, args.input_path, _pipeline_options(args, corpus=args.task == "corpus"))
+            print(job["id"])
+        elif args.queue_command == "list":
+            _print_jobs()
+        elif args.queue_command == "run":
+            count = run_queue(stop_when_empty=not args.wait)
+            print(f"{count} 件処理しました", file=sys.stderr)
+        elif args.queue_command == "remove":
+            for job_id in args.job_ids:
+                remove_job(job_id)
+        elif args.queue_command == "retry":
+            for job_id in args.job_ids:
+                retry_job(job_id)
+        elif args.queue_command == "clear":
+            print(f"{clear_finished()} 件消しました")
+        return 0
 
     if args.command == "init":
         paths = initialize_app()
@@ -199,20 +274,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "transcribe":
         csv_path, _ = transcribe_media_to_ipu_csv(
-            _input_paths(args.input_path),
-            recording_mode=args.recording,
-            remove_bleed=not args.no_bleed_removal,
-            output_dir=args.output_dir,
-            model_name=args.model_name,
-            beam_size=args.beam_size,
-            pause_threshold_ms=args.pause_threshold_ms,
-            device=args.device,
-            device_index=args.device_index,
-            segment_buffer_s=args.segment_buffer,
-            min_ipu_ms=args.min_ipu_ms,
-            single_speaker=args.single_speaker,
-            normalize_volume=args.normalize_volume,
-            progress_callback=_console_progress,
+            _input_paths(args.input_path), progress_callback=_console_progress, **_pipeline_options(args, corpus=False)
         )
         print(csv_path)
         return 0
@@ -252,21 +314,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "corpus":
         result = build_corpus(
-            _input_paths(args.input_path),
-            recording_mode=args.recording,
-            remove_bleed=not args.no_bleed_removal,
-            output_dir=args.output_dir,
-            use_denoise=args.denoise,
-            model_name=args.model_name,
-            beam_size=args.beam_size,
-            pause_threshold_ms=args.pause_threshold_ms,
-            device=args.device,
-            device_index=args.device_index,
-            segment_buffer_s=args.segment_buffer,
-            min_ipu_ms=args.min_ipu_ms,
-            single_speaker=args.single_speaker,
-            normalize_volume=args.normalize_volume,
-            progress_callback=_console_progress,
+            _input_paths(args.input_path), progress_callback=_console_progress, **_pipeline_options(args, corpus=True)
         )
         if result.recording.layout is not None:
             print(f"録り方の判定: {result.recording.layout.description}", file=sys.stderr)

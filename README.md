@@ -15,6 +15,7 @@
 5. pydomino による音素・モーラ・単語のアラインメント
 6. コーパスCSV一括作成
 7. ELAN（.eaf）・Praat（.TextGrid）・会話分析の書式への書き出し
+8. キュー（複数の音声を登録しておき、1つずつ順番に自動で処理する）
 
 LUU作成コードとCLIコマンドは残していますが、現在のGUIと通常のコーパス一括作成ではLUUは出力しません。
 
@@ -227,6 +228,14 @@ Ruby-ASR は Qwen3-ASR-1.7B を日本語向けに追加学習したモデルで�
 1人1マイクのときは、ほかの人の声が自分のマイクに入る「回り込み」を取り除いてから書き起こします（[MaAI](https://github.com/MaAI-Kyoto/MaAI) の回り込み除去。重なって話している区間でも本人の声を残します）。取り除かない場合は、GUI のチェックを外すか、CLI で `--no-bleed-removal` を付けます。回り込みを取り除いた音声は `*_clean.wav`（16 kHz）に保存し、アラインメントにも話者ごとのこの音声を使います。ノイズ低減を行う場合は、回り込みの除去のあとに行います。
 
 画面右上の `とらのすけを終了` から、とらのすけを終了できます（処理中の作業は止まります）。
+
+### キュー（順番に自動で処理）
+
+たくさんの音声を処理するときは、`IPU書き起こし` か `コーパス作成` の画面で設定を決めて `キューに追加` を押し、音声ごとに登録します。`キュー` の画面で `処理を開始` を押すと、登録した順に1つずつ処理します。
+
+- 処理は画面とは別のプロセスで進むので、画面でほかの作業をしたり、ブラウザのタブを閉じたりしてもかまいません（とらのすけを終了すると止まります）。
+- 1つが失敗しても次へ進みます。失敗・中断したジョブは `選んだジョブをやり直す` で待ちに戻せます。
+- 登録したジョブは `~/.tranosuke/queue/` に保存されるので、とらのすけを閉じても残ります。各ジョブのログは `~/.tranosuke/queue/logs/` にあります。
 `書き起こしの前に音量をそろえる` にチェックを入れると、CLI の `--normalize-volume` と同じく作業用 wav の音量をそろえます。
 
 ## CLI の使い方
@@ -435,7 +444,21 @@ python -m tranosuke corpus input.mp4 --denoise
 python -m tranosuke export output_dir --formats eaf textgrid ca
 ```
 
-### 9. LUUを作成する古いCLI
+### 9. キュー（順番に自動で処理）
+
+`transcribe` / `corpus` と同じ引数で登録し、`queue run` で順番に処理します。
+
+```bash
+python -m tranosuke queue add corpus talk1.mp4 --device cuda
+python -m tranosuke queue add corpus speakerA.wav speakerB.wav --recording files
+python -m tranosuke queue list      # 一覧と状態
+python -m tranosuke queue run       # 待ちのジョブを順に処理（なくなったら終わる。--wait で待ち続ける）
+python -m tranosuke queue retry <ID>   # 失敗・中断したジョブを待ちに戻す
+python -m tranosuke queue remove <ID>
+python -m tranosuke queue clear     # 終わったジョブを片付ける
+```
+
+### 10. LUUを作成する古いCLI
 
 LUU作成コードは残しています。必要な場合だけCLIから個別に実行できます。
 

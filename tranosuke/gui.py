@@ -15,6 +15,17 @@ from tranosuke.denoise import denoise_media
 from tranosuke.media import convert_media_to_wavs
 from tranosuke.morphology import analyze_ipu_csv
 from tranosuke.export import EXPORT_FORMATS, export_annotations
+from tranosuke.job_queue import (
+    JOB_STATUSES,
+    JOB_TASKS,
+    add_job,
+    clear_finished,
+    list_jobs,
+    remove_job,
+    retry_job,
+    start_worker,
+    worker_pid,
+)
 from tranosuke.recording import RECORDING_MODES, describe_recording_info
 from tranosuke.transcription import DEFAULT_MIN_IPU_MS, find_custom_asr_models, transcribe_media_to_ipu_csv
 
@@ -119,6 +130,11 @@ TAB_HELP = {
         "書き起こしやアラインメントの結果（IPU.csv など）を、ELAN（.eaf）、Praat（.TextGrid）、"
         "会話分析の書式（番号付きの発話と、間・重なりの印）に書き出します。"
         "コーパス作成では自動で書き出すので、CSV を直したあとに作り直すときなどに使います。"
+    ),
+    "queue": (
+        "たくさんの音声を、1つずつ順番に自動で処理します。"
+        "「IPU書き起こし」や「コーパス作成」の画面で設定を決めて「キューに追加」を押し、ここで「処理を開始」を押します。"
+        "処理はこの画面とは別に進むので、ほかの作業を続けたり、画面を閉じたりしてもかまいません（とらのすけを終了すると止まります）。"
     ),
     "corpus": (
         "wav への変換から、書き起こし・形態素解析・アラインメントまでを続けて行います。"
@@ -277,25 +293,28 @@ def _transcription_tab() -> None:
         key="transcribe_normalize_volume",
     )
     device, device_index = _device_selector("transcribe_device")
-    if st.button("書き起こす", key="transcribe_run"):
-        options = quality_options[quality]
+    job_options = dict(
+        recording_mode=recording_mode,
+        remove_bleed=remove_bleed,
+        model_name=quality_options[quality]["model_name"],
+        beam_size=quality_options[quality]["beam_size"],
+        pause_threshold_ms=int(pause_threshold_s * 1000),
+        device=device,
+        device_index=device_index,
+        segment_buffer_s=segment_buffer_s,
+        min_ipu_ms=int(round(min_ipu_s * 1000)),
+        single_speaker=single_speaker,
+        normalize_volume=normalize_volume,
+    )
+    run_column, queue_column = st.columns(2)
+    with queue_column:
+        _add_to_queue_button("transcribe", input_path, job_options)
+    with run_column:
+        run_now = st.button("書き起こす", key="transcribe_run")
+    if run_now:
         progress_callback, _, _ = _streamlit_progress()
         try:
-            csv_path, _ = transcribe_media_to_ipu_csv(
-                input_path,
-                recording_mode=recording_mode,
-                remove_bleed=remove_bleed,
-                model_name=options["model_name"],
-                beam_size=options["beam_size"],
-                pause_threshold_ms=int(pause_threshold_s * 1000),
-                device=device,
-                device_index=device_index,
-                segment_buffer_s=segment_buffer_s,
-                min_ipu_ms=int(round(min_ipu_s * 1000)),
-                single_speaker=single_speaker,
-                normalize_volume=normalize_volume,
-                progress_callback=progress_callback,
-            )
+            csv_path, _ = transcribe_media_to_ipu_csv(input_path, progress_callback=progress_callback, **job_options)
         except Exception as error:
             _show_error(error)
             return
@@ -385,26 +404,29 @@ def _corpus_tab() -> None:
         key="corpus_normalize_volume",
     )
     device, device_index = _device_selector("corpus_device")
-    if st.button("コーパスを作成", key="corpus_run"):
-        options = quality_options[quality]
+    job_options = dict(
+        recording_mode=recording_mode,
+        remove_bleed=remove_bleed,
+        use_denoise=use_denoise,
+        model_name=quality_options[quality]["model_name"],
+        beam_size=quality_options[quality]["beam_size"],
+        pause_threshold_ms=int(pause_threshold_s * 1000),
+        device=device,
+        device_index=device_index,
+        segment_buffer_s=segment_buffer_s,
+        min_ipu_ms=int(round(min_ipu_s * 1000)),
+        single_speaker=single_speaker,
+        normalize_volume=normalize_volume,
+    )
+    run_column, queue_column = st.columns(2)
+    with queue_column:
+        _add_to_queue_button("corpus", input_path, job_options)
+    with run_column:
+        run_now = st.button("コーパスを作成", key="corpus_run")
+    if run_now:
         progress_callback, _, _ = _streamlit_progress()
         try:
-            result = build_corpus(
-                input_path,
-                recording_mode=recording_mode,
-                remove_bleed=remove_bleed,
-                use_denoise=use_denoise,
-                model_name=options["model_name"],
-                beam_size=options["beam_size"],
-                pause_threshold_ms=int(pause_threshold_s * 1000),
-                device=device,
-                device_index=device_index,
-                segment_buffer_s=segment_buffer_s,
-                min_ipu_ms=int(round(min_ipu_s * 1000)),
-                single_speaker=single_speaker,
-                normalize_volume=normalize_volume,
-                progress_callback=progress_callback,
-            )
+            result = build_corpus(input_path, progress_callback=progress_callback, **job_options)
         except Exception as error:
             _show_error(error)
             return
@@ -420,6 +442,77 @@ def _corpus_tab() -> None:
         st.write(f"mora2IPU.csv: {result.mora2ipu_csv}")
         for path in result.exported.values():
             st.write(f"{path.name}: {path}")
+
+
+def _add_to_queue_button(task: str, input_path, job_options: dict) -> None:
+    if st.button("キューに追加", key=f"{task}_queue_add", help="今の設定で、あとで順番に処理するジョブとして登録します"):
+        try:
+            job = add_job(task, input_path, job_options)
+        except Exception as error:
+            _show_error(error)
+            return
+        st.success(f"キューに追加しました（{job['id']}）。「キュー」の画面で処理を開始できます。")
+
+
+@st.fragment(run_every=5)
+def _queue_status() -> None:
+    """ジョブの一覧（5 秒ごとに更新する）。"""
+    pid = worker_pid()
+    st.write(f"ワーカー: 処理しています（プロセス {pid}）" if pid else "ワーカー: 止まっています")
+    jobs = list_jobs()
+    if not jobs:
+        st.write("ジョブはありません。")
+        return
+    st.dataframe(
+        [
+            {
+                "ID": job["id"],
+                "状態": JOB_STATUSES.get(job["status"], job["status"]),
+                "処理": JOB_TASKS[job["task"]],
+                "入力": "\n".join(Path(path).name for path in job["inputs"]),
+                "進み具合": f"{int(job['progress'] * 100)}%",
+                "メッセージ": job.get("error") or job.get("message") or "",
+                "結果のフォルダ": job.get("result_dir") or "",
+            }
+            for job in jobs
+        ],
+        hide_index=True,
+        use_container_width=True,
+    )
+
+
+def _queue_tab() -> None:
+    st.subheader("キュー（順番に自動で処理）")
+    _tab_help("queue")
+    if st.button("処理を開始", key="queue_start", type="primary"):
+        pid = start_worker()
+        st.success(f"処理を始めました（プロセス {pid}）")
+    _queue_status()
+    jobs = list_jobs()
+    if jobs:
+        labels = {job["id"]: f"{job['id']}（{JOB_STATUSES.get(job['status'], job['status'])}）" for job in jobs}
+        selected = st.multiselect("ジョブを選ぶ", list(labels), format_func=labels.get, key="queue_selected")
+        remove_column, retry_column, clear_column = st.columns(3)
+        with remove_column:
+            if st.button("選んだジョブを消す", key="queue_remove") and selected:
+                for job_id in selected:
+                    try:
+                        remove_job(job_id)
+                    except Exception as error:
+                        _show_error(error)
+                st.rerun()
+        with retry_column:
+            if st.button("選んだジョブをやり直す", key="queue_retry") and selected:
+                for job_id in selected:
+                    try:
+                        retry_job(job_id)
+                    except Exception as error:
+                        _show_error(error)
+                st.rerun()
+        with clear_column:
+            if st.button("終わったジョブを片付ける", key="queue_clear"):
+                clear_finished()
+                st.rerun()
 
 
 def _export_tab() -> None:
@@ -467,7 +560,7 @@ def main() -> None:
         _save_token_form()
 
     tabs = st.tabs(
-        ["wav変換", "ノイズ低減", "IPU書き起こし", "形態素解析", "アラインメント", "書き出し", "コーパス作成"]
+        ["wav変換", "ノイズ低減", "IPU書き起こし", "形態素解析", "アラインメント", "書き出し", "コーパス作成", "キュー"]
     )
     with tabs[0]:
         _conversion_tab()
@@ -483,6 +576,8 @@ def main() -> None:
         _export_tab()
     with tabs[6]:
         _corpus_tab()
+    with tabs[7]:
+        _queue_tab()
 
 
 if __name__ == "__main__":
