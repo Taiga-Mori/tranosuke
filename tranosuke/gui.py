@@ -139,6 +139,7 @@ TAB_HELP = {
     "export": (
         "書き起こしやアラインメントの結果（IPU.csv など）を、ELAN（.eaf）、Praat（.TextGrid）、"
         "会話分析の書式（番号付きの発話と、間・重なりの印）に書き出します。"
+        "基礎統計量（話者ごとの発話時間・発話速度、会話全体の沈黙・重なりの時間）も出せます。"
         "コーパス作成では自動で書き出すので、CSV を直したあとに作り直すときなどに使います。"
     ),
     "queue": (
@@ -456,6 +457,7 @@ def _corpus_tab() -> None:
         st.write(f"mora2IPU.csv: {result.mora2ipu_csv}")
         for path in result.exported.values():
             st.write(f"{path.name}: {path}")
+        _show_stats(result.recording.output_dir)
 
 
 def _add_to_queue_button(task: str, input_path, job_options: dict) -> None:
@@ -529,6 +531,20 @@ def _queue_tab() -> None:
                 st.rerun()
 
 
+def _show_stats(output_dir: Path) -> None:
+    """基礎統計量の表を、列の説明つきで表示する。"""
+    from tranosuke.stats import SPEAKER_COLUMNS, SUMMARY_COLUMNS
+
+    for file_name, columns, title in [
+        ("stats_speakers.csv", SPEAKER_COLUMNS, "話者ごとの基礎統計量"),
+        ("stats_summary.csv", SUMMARY_COLUMNS, "会話全体の基礎統計量"),
+    ]:
+        path = Path(output_dir) / file_name
+        if path.exists():
+            st.write(title)
+            st.dataframe(pd.read_csv(path, encoding="utf-8_sig").rename(columns=columns), hide_index=True)
+
+
 def _export_tab() -> None:
     st.subheader("ELAN・Praat・会話分析の書式に書き出す")
     _tab_help("export")
@@ -544,6 +560,7 @@ def _export_tab() -> None:
             return
         for path in written.values():
             st.success(f"書き出しました: {path}")
+        _show_stats(Path(output_dir).expanduser())
 
 
 def main() -> None:
