@@ -1,0 +1,75 @@
+[project]
+name = "tranosuke"
+version = "0.1.0"
+description = "研究用の日本語音声コーパス作成アプリ"
+readme = "README.md"
+license = { file = "LICENSE.md" }
+requires-python = ">=3.10,<3.11"
+dependencies = [
+    "faster-whisper==1.2.0",
+    "librosa==0.10.1",
+    "mecab-python3==1.0.10",
+    "numpy==2.2.6",
+    "pandas==2.3.3",
+    "pyannote-audio==4.0.1",
+    "PyYAML==6.0.3",
+    "qwen-asr==0.0.6",
+    "requests==2.32.5",
+    "scipy",
+    "soundfile==0.13.1",
+    "streamlit==1.50.0",
+    # torchcodec は PyPI の CPU 版を使う（CUDA 版は NVIDIA NPP が見つからず起動時にエラーになる。README 参照）
+    "torchcodec==0.8.0",
+    # librosa 0.10.1 が pkg_resources を使うため、setuptools は 81 未満にする
+    "setuptools<81",
+    "pydomino",
+]
+
+[project.optional-dependencies]
+# PyTorch の種類。どれか 1 つを選ぶ（install.sh / install.bat が GPU の有無を見て選ぶ）
+cpu = ["torch==2.9.0", "torchaudio==2.9.0"]
+cu126 = ["torch==2.9.0", "torchaudio==2.9.0"]
+cu128 = ["torch==2.9.0", "torchaudio==2.9.0"]
+
+[project.scripts]
+tranosuke = "tranosuke.cli:main"
+
+[build-system]
+requires = ["setuptools>=64,<81"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["tranosuke*"]
+
+[tool.uv]
+conflicts = [[{ extra = "cpu" }, { extra = "cu126" }, { extra = "cu128" }]]
+# 新しい GCC では pydomino のソースに #include <cstdint> が足りずビルドに失敗するため、読み込ませておく
+extra-build-variables = { pydomino = { CXXFLAGS = "-include cstdint" } }
+
+[tool.uv.sources]
+pydomino = { git = "https://github.com/DwangoMediaVillage/pydomino" }
+torch = [
+    { index = "pytorch-cpu", extra = "cpu", marker = "sys_platform != 'darwin'" },
+    { index = "pytorch-cu126", extra = "cu126" },
+    { index = "pytorch-cu128", extra = "cu128" },
+]
+torchaudio = [
+    { index = "pytorch-cpu", extra = "cpu", marker = "sys_platform != 'darwin'" },
+    { index = "pytorch-cu126", extra = "cu126" },
+    { index = "pytorch-cu128", extra = "cu128" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true

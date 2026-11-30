@@ -43,12 +43,29 @@ LUU作成コードとCLIコマンドは残していますが、現在のGUIと�
 
 ## インストール
 
+### かんたんな入れ方（おすすめ）
+
+このリポジトリを取得したフォルダで、次を実行します。
+
+```bash
+./install.sh      # Linux / Mac（Windows は install.bat をダブルクリック）
+./start.sh        # 起動（Windows は start.bat）
+./update.sh       # 更新（Windows は update.bat）
+```
+
+- Python の環境を作る道具 [uv](https://docs.astral.sh/uv/) がなければ、自動で入れます。Python 3.10 も uv が用意するので、別に入れる必要はありません。
+- PyTorch は、NVIDIA の GPU とドライバの版を見て、CUDA 12.8 版・12.6 版・CPU 版から選びます（Mac は通常版で、Apple GPU も使えます）。`./install.sh cpu` のように指定もできます。選んだ種類は `.torch-variant` に残り、`update.sh` でも同じものを使います。
+- 音素アラインメントの `pydomino` はソースからビルドするので、`cmake` と C++ コンパイラが必要です（Ubuntu: `sudo apt install build-essential cmake`、Mac: `xcode-select --install` と `brew install cmake`、Windows: Visual Studio Build Tools の「C++ によるデスクトップ開発」と CMake）。うまくいかないときは、下の「pydomino のビルド」を見てください。
+- 以前の方法（venv + pip）で入れた環境があれば、`start.sh` / `start.bat` はそちらも使えます。
+
+### pip で入れる場合
+
 ```bash
 pip install -r requirements.txt
 pip install git+https://github.com/DwangoMediaVillage/pydomino
 ```
 
-### GPU（CUDA）を使う場合
+#### GPU（CUDA）を使う場合
 
 先に CUDA 版の `torch` / `torchaudio` だけを PyTorch のインデックスから入れ、残りは PyPI から入れます。  
 `cu128` の部分は、サーバーの NVIDIA ドライバに合わせて `cu126` などに変えてください。
@@ -70,7 +87,7 @@ pip uninstall -y torchcodec
 pip install torchcodec==0.8.0 --index-url https://pypi.org/simple
 ```
 
-### setuptools のバージョン
+#### setuptools のバージョン
 
 `setuptools` 81 以降では `pkg_resources` が削除されています。`librosa==0.10.1` はこれを使うため、アラインメント時に `No module named 'pkg_resources'` で失敗します。  
 `setuptools` は 81 未満にしてください。
@@ -79,9 +96,9 @@ pip install torchcodec==0.8.0 --index-url https://pypi.org/simple
 pip install "setuptools<81"
 ```
 
-### pydomino のビルド
+#### pydomino のビルド
 
-`pydomino` はソースからビルドされるため、`cmake` と C++ コンパイラが必要です。  
+`pydomino` はソースからビルドされるため、`cmake` と C++ コンパイラが必要です。ビルドの途中で ONNX Runtime 1.16.3 を `github.com/microsoft/onnxruntime` のリリースからダウンロードするので、そこにアクセスできるネットワークも必要です（`Each download failed!` と出て止まる場合は、ネットワークの制限を確かめてください）。  
 Ubuntu / WSL なら `sudo apt install build-essential cmake` で入ります。sudo が使えない場合は、conda-forge でビルド用の環境を作り、そのコンパイラを使います。
 
 ```bash

@@ -219,3 +219,6 @@ scripts/
 
 # 手元だけで使うモデル（自分で学習したモデルなど。大きく、配布できないこともあるので git に入れない）
 models/
+
+# install.sh / install.bat が選んだ PyTorch の種類
+.torch-variant
