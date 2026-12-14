@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>とらのすけ</title>
+  <link rel="icon" type="image/png" href="/tranosuke-icon.png">
+  <link rel="apple-touch-icon" href="/tranosuke-icon.png">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="masthead">
+  <img class="mark" src="/tranosuke-icon.png" alt=""><h1>とらのすけ</h1>
+  <button id="run" class="primary" data-icon="play" data-label="処理を始める" data-hint="並べた録音を、上から順にキューに入れて処理します" disabled></button>
+  <span class="spacer"></span>
+  <button id="help" class="help-button" data-icon="help" data-label="使い方"></button>
+  <button id="shutdown" class="shutdown" data-icon="power" data-label="終了" data-hint="とらのすけを終了します"></button>
+</header>
+
+<main class="workbench">
+  <!-- 録音: 1 枚のカードが 1 つの録音。話者ごとのファイルを何本入れてもよい -->
+  <section class="panel recordings-panel" aria-labelledby="recTitle">
+    <div class="section-head">
+      <h2 id="recTitle" class="panel-title"><span class="title-icon" data-icon="mic" data-label="録音"></span><span id="recCount" class="count"></span></h2>
+      <div class="actions">
+        <div class="segmented" role="radiogroup" aria-label="複数のファイルを追加したとき">
+          <button data-group="auto" data-icon="wand" data-label="名前でまとめる" data-hint="同じ名前で始まるファイル（例: 会話1_A.wav・会話1_B.wav）を、1 つの録音の話者ごとのファイルにします" aria-pressed="true"></button>
+          <button data-group="one" data-icon="group" data-label="1 つの録音にする" data-hint="選んだファイルをすべて、1 つの録音の話者ごとのファイルにします" aria-pressed="false"></button>
+          <button data-group="each" data-icon="single" data-label="別々の録音にする" data-hint="1 つのファイルを 1 つの録音にします" aria-pressed="false"></button>
+        </div>
+        <button id="pickFiles" data-icon="addAudio" data-label="ファイルを追加" data-hint="ファイルを選びます"></button>
+        <button id="browseFiles" data-icon="addFolder" data-label="一覧から追加" data-hint="フォルダの中を見て選びます"></button>
+        <button id="clearRecordings" data-icon="trash" data-label="すべて外す" disabled></button>
+      </div>
+    </div>
+    <form id="pathForm" class="path-row">
+      <span class="field-icon" data-icon="textPath" data-label="パス"></span>
+      <input id="pathInput" placeholder="/path/to/audio.wav（フォルダも可。改行や ; で複数）" aria-label="ファイルやフォルダのパス" autocomplete="off">
+      <button data-icon="plus" data-label="パスを追加"></button>
+    </form>
+    <div id="recordings" class="panel-body recordings"></div>
+    <div id="emptyRecordings" class="empty"><span data-icon="addAudio" data-label=""></span></div>
+    <p id="status" role="status"></p>
+  </section>
+
+  <div class="column">
+    <!-- 設定（すべての録音に共通） -->
+    <section class="panel settings-panel" aria-labelledby="setTitle">
+      <div class="section-head"><h2 id="setTitle" class="panel-title"><span class="title-icon" data-icon="sliders" data-label="設定"></span></h2></div>
+      <div class="settings">
+        <div class="setting">
+          <span class="field-icon" data-icon="mic" data-label="録り方"></span>
+          <div class="segmented" id="modeButtons" role="radiogroup" aria-label="録り方">
+            <button data-mode="auto" data-icon="wand" data-label="自動で判定" data-hint="1 つのファイルなら、チャンネルの中身から録り方を判定します。複数のファイルは話者ごとのファイルとして扱います" aria-pressed="true"></button>
+            <button data-mode="mixed" data-icon="mixed" data-label="全員を 1 本で録った" data-hint="混ぜた音声を話者分離します" aria-pressed="false"></button>
+            <button data-mode="channels" data-icon="channels" data-label="チャンネルごとに 1 人" data-hint="1 つのファイルの各チャンネルが 1 人ずつのマイク" aria-pressed="false"></button>
+          </div>
+          <button id="bleed" class="toggle" data-icon="bleed" data-label="回り込みを取り除く" data-hint="1 人 1 マイクのとき、ほかの人の声が自分のマイクに入ったのを取り除きます（勧めます）" aria-pressed="true"></button>
+        </div>
+        <div class="setting">
+          <span class="field-icon" data-icon="transcribe" data-label="書き起こしのモデル"></span>
+          <select id="model" aria-label="書き起こしのモデル"></select>
+        </div>
+        <div class="setting">
+          <span class="field-icon" data-icon="people" data-label="話者の人数"></span>
+          <input id="speakers" type="number" min="0" max="20" step="1" value="0" aria-label="話者の人数" title="話者の人数（0 は自動。わかっていれば入れると話者分離が正しくなりやすい）">
+          <button id="contextButton" data-icon="note" data-label="文脈" data-hint="話題や人名・専門用語を書いておくと、書き起こしの手がかりになります"></button>
+        </div>
+        <div class="setting">
+          <span class="field-icon" data-icon="download" data-label="書き出す形式"></span>
+          <button class="toggle format" data-format="csv" data-icon="download" data-label="CSV" data-hint="IPU・形態素・単語・モーラ・音素の表" data-text="CSV" aria-pressed="true"></button>
+          <button class="toggle format" data-format="eaf" data-icon="download" data-label="ELAN（EAF）" data-hint="音声へのリンクつき。ELAN で開くとすぐ再生できます" data-text="EAF" aria-pressed="true"></button>
+        </div>
+        <div class="setting">
+          <span class="field-icon" data-icon="output" data-label="出力先"></span>
+          <input id="outputDir" placeholder="入力と同じフォルダ" aria-label="出力先のフォルダ" title="録音ごとに、この中に「録音の名前」のフォルダを作ります。空なら入力ファイルと同じフォルダ" autocomplete="off">
+          <button id="pickOutput" data-icon="folder" data-label="出力先を選ぶ"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- キュー（とらのすけを閉じても残り、別のプロセスが 1 件ずつ処理する） -->
+    <section class="panel queue-panel" aria-labelledby="queueTitle">
+      <div class="section-head">
+        <h2 id="queueTitle" class="panel-title"><span class="title-icon" data-icon="group" data-label="キュー"></span><span id="worker" class="worker"></span></h2>
+        <div class="actions"><button id="clearFinished" data-icon="broom" data-label="終わったものを片づける" data-hint="完了・失敗・中断のジョブを一覧から消します"></button></div>
+      </div>
+      <div id="jobs" class="panel-body jobs"></div>
+    </section>
+  </div>
+</main>
+
+<!-- 画面の中のファイル一覧（OS の窓が使えないときや、たくさん選ぶとき） -->
+<dialog id="browser" class="browser" aria-labelledby="browserTitle">
+  <div class="section-head">
+    <h2 id="browserTitle" class="panel-title"><span class="title-icon" data-icon="folderOpen" data-label="ファイルを選ぶ"></span></h2>
+    <button id="closeBrowser" data-icon="close" data-label="閉じる"></button>
+  </div>
+  <form id="browserForm" class="path-row">
+    <button type="button" id="browserUp" data-icon="up" data-label="上のフォルダ"></button>
+    <button type="button" id="browserHome" data-icon="home" data-label="ホーム"></button>
+    <input id="browserPath" aria-label="フォルダ" autocomplete="off">
+    <button data-icon="check" data-label="移動"></button>
+  </form>
+  <div id="browserList" class="browser-list"></div>
+  <div class="section-head">
+    <button type="button" id="browserAll" data-icon="checkAll" data-label="すべて選ぶ"></button>
+    <span id="browserCount" class="count"></span>
+    <button type="button" id="browserAdd" class="primary" data-icon="plus" data-label="追加" disabled></button>
+  </div>
+</dialog>
+
+<dialog id="contextDialog" aria-labelledby="contextTitle">
+  <div class="section-head">
+    <h2 id="contextTitle" class="panel-title"><span class="title-icon" data-icon="note" data-label="文脈"></span></h2>
+    <button id="closeContext" data-icon="close" data-label="閉じる"></button>
+  </div>
+  <textarea id="context" rows="5" placeholder="例: 歯磨きについての雑談。フッ素、歯間ブラシ、山田先生"></textarea>
+</dialog>
+
+<dialog id="helpDialog" class="help-dialog" aria-labelledby="helpTitle">
+  <div class="section-head">
+    <h2 id="helpTitle">使い方</h2>
+    <button id="closeHelp" data-icon="close" data-label="閉じる"></button>
+  </div>
+  <div id="helpBody"></div>
+</dialog>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

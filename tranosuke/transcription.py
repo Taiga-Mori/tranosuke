@@ -1045,3 +1045,20 @@ def transcribe_media_to_ipu_csv(
         export_annotations(prepared.output_dir)
     _report_progress(progress_callback, 1.0, "IPU書き起こしCSVを保存しました")
     return csv_path, df_ipu
+
+
+# GUI で選べる書き起こしのモデル（表示名 → 設定）
+QUALITY_OPTIONS = {
+    "Ruby-ASR 字幕向け（subtitle）": {"model_name": "ruby-subtitle", "beam_size": 5},
+    "Ruby-ASR 逐語向け（verbatim）": {"model_name": "ruby-verbatim", "beam_size": 5},
+    "Whisper turbo（スピード優先）": {"model_name": "turbo", "beam_size": 5},
+    "Whisper large-v3（クオリティ優先）": {"model_name": "large-v3", "beam_size": 10},
+}
+
+
+def quality_options(errors: list[str] | None = None) -> dict[str, dict]:
+    """組み込みのモデルに、自分のモデル（models/ などに tranosuke.yaml を置いたもの）を加える。"""
+    options = dict(QUALITY_OPTIONS)
+    for model in find_custom_asr_models(errors).values():
+        options[f"{model.label}（自分のモデル: {model.name}）"] = {"model_name": model.name, "beam_size": model.beam_size}
+    return options

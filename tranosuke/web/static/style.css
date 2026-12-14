@@ -1,0 +1,137 @@
+/* PANDA と同じ作り（パネル・ボタン・アイコンの大きさ）で、色だけとらのすけのアイコンに合わせる。 */
+:root {
+  color-scheme: dark;
+  font: 15px/1.5 system-ui, "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", sans-serif;
+  color: #f7efdd;
+  background: #16120d;
+  --panel: #211b14;
+  --field: #2c241a;
+  --line: #3e3326;
+  --edge: #5a4a36;
+  --muted: #bfae92;
+  --accent: #f9cf1c;   /* とらの黄色 */
+  --orange: #f28c1c;   /* ほっぺの橙 */
+  --brown: #5a3510;
+  --danger: #c66a5a;
+  --ok: #8fd16a;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; overflow: hidden; }
+h1, h2, p { margin: 0; }
+h1 { font-size: 1.2rem; letter-spacing: .02em; }
+h2 { font-size: 1.05rem; }
+
+.masthead { display: flex; align-items: center; gap: 10px 12px; padding: 9px 16px; border-bottom: 1px solid var(--line); background: #1b1610; }
+.mark { width: 36px; height: 36px; border-radius: 10px; object-fit: cover; box-shadow: 0 0 0 1px #f9cf1c55; }
+.spacer { flex: 1; }
+
+.workbench { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 12px; padding: 12px; }
+.column { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 12px; min-height: 0; }
+.panel { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; overflow: hidden; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+.panel-body { flex: 1; min-height: 0; overflow: auto; }
+.section-head, .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.section-head { justify-content: space-between; }
+.panel-title { display: flex; align-items: center; gap: 8px; }
+.title-icon, .field-icon { display: inline-grid; place-items: center; color: var(--accent); }
+.field-icon { width: 30px; flex: none; color: var(--muted); }
+.count { color: var(--muted); font-size: .9rem; font-variant-numeric: tabular-nums; }
+
+button, select, input, textarea { font: inherit; color: inherit; }
+button, select, input, textarea { min-height: 35px; padding: 5px 10px; border: 1px solid var(--edge); border-radius: 7px; background: var(--field); }
+button { cursor: pointer; }
+button:hover:not(:disabled) { background: #3a2f22; }
+button:disabled, select:disabled { opacity: .45; cursor: default; }
+button.primary { color: #2a1a05; background: var(--accent); border-color: var(--accent); font-weight: 700; }
+button.primary:hover:not(:disabled) { background: #ffe066; }
+:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+input::placeholder, textarea::placeholder { color: #8d7d64; }
+
+/* アイコンのボタン（PANDA と同じ） */
+.icon-button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 36px; padding: 5px 8px; }
+.icon-button svg { display: block; flex: none; }
+.icon-button .icon-text { font-size: .78rem; font-weight: 700; letter-spacing: .02em; }
+#run { min-width: 52px; min-height: 40px; }
+.shutdown { border-color: #76505a; }
+.shutdown:hover:not(:disabled) { background: #4b2b30; }
+/* 切り替えのボタン（押すと黄色） */
+.toggle[aria-pressed=true], .segmented button[aria-pressed=true] { color: #2a1a05; background: var(--accent); border-color: var(--accent); }
+.toggle[aria-pressed=false] { opacity: .7; }
+.segmented { display: inline-flex; }
+.segmented button { border-radius: 0; margin-left: -1px; }
+.segmented button:first-child { border-radius: 7px 0 0 7px; margin-left: 0; }
+.segmented button:last-child { border-radius: 0 7px 7px 0; }
+
+.path-row { display: flex; align-items: center; gap: 6px; }
+.path-row input { flex: 1; min-width: 0; }
+
+/* 録音のカード */
+.recordings { display: grid; gap: 8px; align-content: start; }
+.empty { flex: 1; display: grid; place-items: center; border: 2px dashed var(--edge); border-radius: 10px; color: var(--edge); }
+.empty svg { width: 64px; height: 64px; }
+.recording { border: 1px solid var(--line); border-radius: 9px; background: #1a150f; padding: 6px 8px; }
+.recording-head { display: flex; align-items: center; gap: 8px; }
+.recording-number { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 7px; background: var(--brown); color: var(--accent); font-weight: 700; }
+.recording-name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recording-head button, .file-row button { min-height: 28px; min-width: 30px; padding: 2px 6px; }
+.files { display: grid; gap: 3px; margin: 5px 0 0 34px; }
+.file-row { display: flex; align-items: center; gap: 8px; font-size: .9rem; }
+.speaker { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--orange); color: #2a1a05; font-weight: 700; font-size: .8rem; }
+.file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #e9dcc3; }
+.file-row.missing .file-name { color: var(--danger); text-decoration: line-through; }
+#status { min-height: 1.4em; color: var(--muted); font-size: .9rem; }
+#status.error { color: #ff9c8a; }
+
+/* 設定 */
+.settings { display: grid; gap: 8px; }
+.setting { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.setting select, .setting #outputDir { flex: 1; min-width: 0; }
+#speakers { width: 72px; }
+
+/* キュー */
+.worker { font-size: .85rem; color: var(--muted); }
+.worker.on { color: var(--ok); }
+.jobs { display: grid; gap: 6px; align-content: start; }
+.job { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; padding: 6px 8px; border: 1px solid var(--line); border-radius: 9px; background: #1a150f; }
+.job-state { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; }
+.job[data-status=waiting] .job-state { color: var(--muted); }
+.job[data-status=running] .job-state { color: var(--accent); animation: pulse 1.4s ease-in-out infinite; }
+.job[data-status=done] .job-state { color: var(--ok); }
+.job[data-status=failed] .job-state, .job[data-status=interrupted] .job-state { color: #ff9c8a; }
+@keyframes pulse { 50% { opacity: .35; } }
+.job-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job-detail { grid-column: 2 / 4; font-size: .82rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job[data-status=failed] .job-detail { color: #ff9c8a; white-space: normal; }
+.job-actions { display: flex; gap: 4px; }
+.job-actions button { min-height: 28px; min-width: 30px; padding: 2px 6px; }
+.progress { grid-column: 2 / 4; height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.progress i { display: block; height: 100%; background: var(--accent); transition: width .5s; }
+
+/* ダイアログ */
+dialog { width: min(620px, calc(100% - 24px)); padding: 14px; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+dialog::backdrop { background: #0b0805c0; }
+dialog > * + * { margin-top: 10px; }
+.browser { width: min(760px, calc(100% - 24px)); }
+.browser-list { display: grid; align-content: start; gap: 2px; height: min(52vh, 460px); overflow: auto; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: #1a150f; }
+.entry { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 3px 8px; border: 0; border-radius: 6px; background: transparent; text-align: left; }
+.entry:hover { background: #2c241a; }
+.entry .entry-icon { color: var(--muted); display: inline-grid; }
+.entry.dir .entry-icon { color: var(--accent); }
+.entry .entry-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.entry .entry-size { color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
+.entry[aria-pressed=true] { background: #4a3a14; }
+.entry[aria-pressed=true] .entry-icon { color: var(--accent); }
+#context { width: 100%; resize: vertical; }
+.help-dialog { width: min(720px, calc(100% - 24px)); max-height: 86vh; }
+#helpBody { line-height: 1.6; }
+#helpBody h3 { margin: 12px 0 4px; font-size: 1rem; color: var(--accent); }
+#helpBody ul { margin: 0; padding-left: 1.2em; }
+#helpBody .inline-icon { display: inline-grid; vertical-align: -4px; color: var(--accent); }
+
+@media (max-width: 900px) {
+  body { display: block; overflow: auto; height: auto; }
+  .workbench, .column { display: block; }
+  .panel { margin-bottom: 12px; overflow: visible; }
+  .panel-body { overflow: visible; }
+}

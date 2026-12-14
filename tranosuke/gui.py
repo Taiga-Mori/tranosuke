@@ -29,25 +29,10 @@ from tranosuke.job_queue import (
 )
 from tranosuke.recording import RECORDING_MODES, describe_recording_info
 from tranosuke.transcription import DEFAULT_MIN_IPU_MS, find_custom_asr_models, transcribe_media_to_ipu_csv
+from tranosuke.transcription import quality_options as _quality_options
 
 
 _FAULT_LOG_FILE = None
-
-
-QUALITY_OPTIONS = {
-    "Ruby-ASR 字幕向け（subtitle）": {"model_name": "ruby-subtitle", "beam_size": 5},
-    "Ruby-ASR 逐語向け（verbatim）": {"model_name": "ruby-verbatim", "beam_size": 5},
-    "Whisper turbo（スピード優先）": {"model_name": "turbo", "beam_size": 5},
-    "Whisper large-v3（クオリティ優先）": {"model_name": "large-v3", "beam_size": 10},
-}
-
-
-def _quality_options() -> dict[str, dict]:
-    """組み込みのモデルに、自分のモデル（models/ などに tranosuke.yaml を置いたもの）を加える。"""
-    options = dict(QUALITY_OPTIONS)
-    for model in find_custom_asr_models().values():
-        options[f"{model.label}（自分のモデル: {model.name}）"] = {"model_name": model.name, "beam_size": model.beam_size}
-    return options
 
 
 def _recording_inputs(key: str) -> tuple[str | list[str], str, bool]:
