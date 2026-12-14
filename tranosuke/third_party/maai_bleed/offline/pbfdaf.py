@@ -1,6 +1,6 @@
 # このファイルは MaAI（https://github.com/MaAI-Kyoto/MaAI、MIT License、
 # Copyright (c) 2025 MaAI Development Team）の src/maai/bleed/offline/pbfdaf.py を取り込んだもの。
-# MaAI の commit ec88ff4 の版に、話者3人以上に対応させる変更（とらのすけの作者による）を加えている。
+# MaAI の commit ec88ff4 の版に、話者3人以上に対応させる変更と、オフラインのウォームスタート（先頭 60 秒で学習し、学習し終えた状態で先頭から処理し直す）を加えている（とらのすけの作者による）。
 # ライセンスの全文は、とらのすけの THIRD_PARTY_NOTICES.md にある。
 """Linear AEC: dual-filter Partitioned-Block Frequency-Domain Adaptive Filter (offline).
 
@@ -21,7 +21,8 @@ rfft, irfft = np.fft.rfft, np.fft.irfft
 
 
 def pbfdaf(mic, refs, block=256, n_part=8, mu_max=0.5, mu_init=0.3,
-           dtd_ratio_db=6.0, adapt_sec_needed=3.0, adapt_mode="far_single", near_hold_ms=300.0, sr=16000):
+           dtd_ratio_db=6.0, adapt_sec_needed=3.0, adapt_mode="far_single", near_hold_ms=300.0, sr=16000,
+           init_state=None):
     """Linearly remove the bleed of every signal in ``refs`` from ``mic``.
 
     Args:
@@ -39,8 +40,14 @@ def pbfdaf(mic, refs, block=256, n_part=8, mu_max=0.5, mu_init=0.3,
       "valin":      adapt with Valin's variable step except in near-end dominant blocks (closer to
                     a generic AEC).
 
+    init_state: the ``state`` returned by an earlier run on the same signals (offline warm start).
+      The filters (foreground/background), the leak estimate and its correlation statistics are
+      restored and the filter counts as adapted from the first block, so the beginning of the
+      recording is processed with a converged filter instead of one that starts from zero.
+
     Returns:
-        dict: e (error = linear AEC output), y (estimated total bleed), leak (per block), stats.
+        dict: e (error = linear AEC output), y (estimated total bleed), leak (per block), stats,
+        state (the learned state at the end, for ``init_state``).
     """
     refs = np.atleast_2d(np.asarray(refs, np.float64))
     R = len(refs)
@@ -83,6 +90,11 @@ def pbfdaf(mic, refs, block=256, n_part=8, mu_max=0.5, mu_init=0.3,
     head = 0  # X[:, head] is the newest
     hold_blocks = int(near_hold_ms * 1e-3 * sr / N)
     hold = 0
+    if init_state is not None:
+        Wf[:] = init_state["Wf"]
+        Wb[:] = init_state["Wf"]  # start both from the stable filter
+        Pey, Pyy, leak = init_state["Pey"], init_state["Pyy"], init_state["leak"]
+        adapted = True
 
     for i in range(nblk):
         sl = slice(i * N, (i + 1) * N)
@@ -179,4 +191,6 @@ def pbfdaf(mic, refs, block=256, n_part=8, mu_max=0.5, mu_init=0.3,
 
     stats = dict(adapted=adapted, n_refs=R, fg_updates=n_fg_update, bg_resets=n_bg_reset,
                  final_leak=leak, median_leak=float(np.median(leak_out[leak_out > 0])) if np.any(leak_out > 0) else None)
-    return dict(e=e_out[:L], y=y_out[:L], leak=leak_out, stats=stats)
+    stats["warm_start"] = init_state is not None
+    state = dict(Wf=Wf.copy(), Pey=Pey, Pyy=Pyy, leak=leak)
+    return dict(e=e_out[:L], y=y_out[:L], leak=leak_out, stats=stats, state=state)

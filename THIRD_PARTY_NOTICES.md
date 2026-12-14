@@ -5,7 +5,7 @@
 ## MaAI（マイクの回り込みの除去）
 
 - 取り込んだ場所: `tranosuke/third_party/maai_bleed/`
-- 元: https://github.com/MaAI-Kyoto/MaAI の `src/maai/bleed/`（`_bands.py` と `offline/`）。commit ec88ff4 の版に、話者3人以上に対応させる変更（とらのすけの作者による）を加えたもの。
+- 元: https://github.com/MaAI-Kyoto/MaAI の `src/maai/bleed/`（`_bands.py` と `offline/`）。commit ec88ff4 の版に、話者3人以上に対応させる変更と、オフラインのウォームスタート（フィルタを先頭 60 秒で学習してから、学習し終えた状態で先頭から処理し直す）を加えたもの（とらのすけの作者による）。
 - 論文などで使う場合は、MaAI の README にある文献の引用もお願いします。
 
 ```text

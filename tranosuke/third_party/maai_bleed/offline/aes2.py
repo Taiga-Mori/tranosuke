@@ -1,6 +1,6 @@
 # このファイルは MaAI（https://github.com/MaAI-Kyoto/MaAI、MIT License、
 # Copyright (c) 2025 MaAI Development Team）の src/maai/bleed/offline/aes2.py を取り込んだもの。
-# MaAI の commit ec88ff4 の版に、話者3人以上に対応させる変更（とらのすけの作者による）を加えている。
+# MaAI の commit ec88ff4 の版に、話者3人以上に対応させる変更と、オフラインのウォームスタート（先頭 60 秒で学習し、学習し終えた状態で先頭から処理し直す）を加えている（とらのすけの作者による）。
 # ライセンスの全文は、とらのすけの THIRD_PARTY_NOTICES.md にある。
 """Residual bleed suppression v2 (offline, musical-noise-reduced).
 
@@ -29,8 +29,15 @@ def residual_echo_suppress_v2(e, y, mic, refs, sr=16000, nfft=512, hop=None, bet
                               t60=0.3, dtd_ratio_db=6.0, near_hold_ms=300.0, leak_alpha=0.005,
                               leak_min=1e-3, n_pow_taps=None, pow_mu=0.1, use_pow_path=True,
                               n_bands=48, dd_alpha=0.6, absent_db=-30.0, near_thr_db=3.0,
-                              pre_ms=60.0, post_ms=250.0, cng=1.0, res_cap=True, seed=0, return_clean=False):
-    """``refs``: the aligned reference signals (one per partner mic). A single array is also accepted."""
+                              pre_ms=60.0, post_ms=250.0, cng=1.0, res_cap=True, seed=0, return_clean=False,
+                              init_model=None, learn_only_model=False):
+    """``refs``: the aligned reference signals (one per partner mic). A single array is also accepted.
+
+    Offline warm start: ``init_model`` is a residual bleed model (leak_k and the power path H) learned
+    beforehand, e.g. on the first minute (``learn_only_model=True`` learns one and returns it). Both
+    passes (speech decision and output) then start from it, so the beginning is not processed with an
+    unconverged model. Without it both passes start from zero.
+    """
     hop = hop or nfft // 4
     K = nfft // 2 + 1
     win = np.sqrt(np.hanning(nfft + 1)[:nfft])
@@ -55,11 +62,14 @@ def residual_echo_suppress_v2(e, y, mic, refs, sr=16000, nfft=512, hop=None, bet
     W, fc = erb_bands(K, sr, n_bands)
     speech = (fc >= 200) & (fc <= 4000)
 
-    def analysis(learn_only):
-        """learn_only=True: return raw near-end speech decisions. False: return the output (uses presence)."""
+    def analysis(learn_only, init=None):
+        """learn_only=True: return raw near-end speech decisions. False: return the output (uses presence).
+        init: (num, den, H) to start the residual bleed model from (warm start)."""
         num = np.full(K, 1e-10)
         den = np.full(K, 1e-9)
         H = np.zeros((n_ref, n_pow_taps, K))
+        if init is not None:
+            num, den, H = (a.copy() for a in init)
         Xhist = np.zeros((n_ref, n_pow_taps, K))
         R = np.zeros(K)
         ms = _MinStat(K, sub_len=max(1, int(0.25 * sr / hop)), n_sub=6)
@@ -142,11 +152,17 @@ def residual_echo_suppress_v2(e, y, mic, refs, sr=16000, nfft=512, hop=None, bet
                 ph = np.exp(2j * np.pi * rng.random(K))
                 O = O + cn * ph
             out[s:s + nfft] += np.fft.irfft(O, nfft) * win * ola_scale
+        model[:] = [num, den, H]
         if learn_only:
             return raw
         return out, out_nc, gsum / nfr
 
-    raw = analysis(True)
+    model = [None, None, None]
+    if learn_only_model:
+        analysis(True)
+        return tuple(model)
+    init = init_model
+    raw = analysis(True, init)
     # near-end speech mask with look-ahead / hangover -> smooth 0..1 presence
     pre = int(pre_ms * 1e-3 * sr / hop)
     post = int(post_ms * 1e-3 * sr / hop)
@@ -166,7 +182,7 @@ def residual_echo_suppress_v2(e, y, mic, refs, sr=16000, nfft=512, hop=None, bet
         sm[i] = max(sm[i], a * sm[i + 1] + (1 - a) * sm[i])
     presence = np.clip(sm, 0, 1)
 
-    out, out_nc, mean_gain = analysis(False)
+    out, out_nc, mean_gain = analysis(False, init)
     sl = slice(nfft - hop, nfft - hop + L)
     stats = dict(mean_gain=float(mean_gain), near_presence_ratio=float(presence.mean()),
                  n_bands=int(W.shape[0]), n_refs=int(n_ref))

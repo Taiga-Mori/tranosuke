@@ -1,6 +1,6 @@
 # このファイルは MaAI（https://github.com/MaAI-Kyoto/MaAI、MIT License、
 # Copyright (c) 2025 MaAI Development Team）の src/maai/bleed/offline/pipeline.py を取り込んだもの。
-# MaAI の commit ec88ff4 の版に、話者3人以上に対応させる変更（とらのすけの作者による）を加えている。
+# MaAI の commit ec88ff4 の版に、話者3人以上に対応させる変更と、オフラインのウォームスタート（先頭 60 秒で学習し、学習し終えた状態で先頭から処理し直す）を加えている（とらのすけの作者による）。
 # ライセンスの全文は、とらのすけの THIRD_PARTY_NOTICES.md にある。
 """Offline bleed removal for one recorded session (N lapel mics, N >= 2).
 
@@ -52,6 +52,8 @@ DEFAULTS = dict(
     aes_refine=1,        # times to re-run AES with the partners' AES outputs as the references
     aes_res_cap=True,    # cap the residual estimate at the observed power (prevents over-suppression
                          # of the near-end talker during double talk)
+    warm_sec=60.0,       # offline warm start: learn on the first warm_sec seconds, then process from the
+                         # start with what was learned (0 disables; the whole recording if it is shorter)
 )
 
 
@@ -115,9 +117,20 @@ def _repair_delays(d, N, sr, tol_ms):
 def linear_stage(mic, refs_al, p, log):
     """Linear AEC against the already aligned references. Returns the pbfdaf result dict."""
     t0 = time.time()
-    res = pbfdaf(mic, refs_al, block=p["block"], n_part=p["n_part"], mu_max=p["mu_max"],
-                 dtd_ratio_db=p["dtd_ratio_db"], adapt_mode=p["adapt_mode"],
-                 near_hold_ms=p["near_hold_ms"], sr=p["sr"])
+    kw = dict(block=p["block"], n_part=p["n_part"], mu_max=p["mu_max"], dtd_ratio_db=p["dtd_ratio_db"],
+              adapt_mode=p["adapt_mode"], near_hold_ms=p["near_hold_ms"], sr=p["sr"])
+    # Offline warm start: a filter that starts from zero needs a while to converge, which left bleed
+    # in the first minute. Learn on the first warm_sec seconds, then process the whole recording from
+    # the start with the learned state. Learning on the whole recording instead gave the same result
+    # at 1.5 times the cost (CEJC, 5 conversations). If the filter did not converge in that time
+    # (too little far-end-only speech), start from zero as before.
+    init = None
+    n = int(p["warm_sec"] * p["sr"])
+    if n > 0:
+        pre = pbfdaf(mic[:n], [r[:n] for r in refs_al], **kw)
+        log["warm_adapted"] = bool(pre["stats"]["adapted"])
+        init = pre["state"] if pre["stats"]["adapted"] else None
+    res = pbfdaf(mic, refs_al, init_state=init, **kw)
     log["aec"] = res["stats"]
     log["aec_sec"] = round(time.time() - t0, 1)
     return res
@@ -128,12 +141,19 @@ def aes_stage(mic, res, refs_al, p, log):
     if not p["aes"]:
         return res["e"], res["e"]
     t0 = time.time()
-    out, st, clean = residual_echo_suppress_v2(
-        res["e"], res["y"], mic, refs_al, sr=p["sr"], beta=p["aes_beta"], floor_db=p["aes_floor_db"],
-        t60=p["aes_t60"], dtd_ratio_db=p["dtd_ratio_db"], near_hold_ms=p["near_hold_ms"],
-        use_pow_path=p["aes_pow_path"], dd_alpha=p["aes_dd_alpha"], absent_db=p["aes_absent_db"],
-        near_thr_db=p["aes_near_thr_db"], pre_ms=p["aes_pre_ms"], post_ms=p["aes_post_ms"],
-        cng=p["aes_cng"], n_bands=p["aes_n_bands"], res_cap=p["aes_res_cap"], return_clean=True)
+    ak = dict(sr=p["sr"], beta=p["aes_beta"], floor_db=p["aes_floor_db"],
+              t60=p["aes_t60"], dtd_ratio_db=p["dtd_ratio_db"], near_hold_ms=p["near_hold_ms"],
+              use_pow_path=p["aes_pow_path"], dd_alpha=p["aes_dd_alpha"], absent_db=p["aes_absent_db"],
+              near_thr_db=p["aes_near_thr_db"], pre_ms=p["aes_pre_ms"], post_ms=p["aes_post_ms"],
+              cng=p["aes_cng"], n_bands=p["aes_n_bands"], res_cap=p["aes_res_cap"])
+    # Offline warm start (see linear_stage): learn the residual bleed model on the first warm_sec seconds.
+    model = None
+    n = int(p["warm_sec"] * p["sr"])
+    if n > 0:
+        model = residual_echo_suppress_v2(res["e"][:n], res["y"][:n], mic[:n], [r[:n] for r in refs_al],
+                                          learn_only_model=True, **ak)
+    out, st, clean = residual_echo_suppress_v2(res["e"], res["y"], mic, refs_al, return_clean=True,
+                                               init_model=model, **ak)
     log["aes"] = st
     log["aes_sec"] = round(time.time() - t0, 1)
     return out, clean
