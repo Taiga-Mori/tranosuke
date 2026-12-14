@@ -59,6 +59,7 @@ def _add_pipeline_arguments(parser: argparse.ArgumentParser, corpus: bool = Fals
     parser.add_argument("--segment-buffer", type=float, default=0.1)
     parser.add_argument("--min-ipu-ms", type=int, default=DEFAULT_MIN_IPU_MS)
     parser.add_argument("--single-speaker", action="store_true")
+    parser.add_argument("--num-speakers", type=int, default=None, help="話者の人数（わかっていれば指定すると話者分離が正しくなりやすい）")
     parser.add_argument("--normalize-volume", action="store_true")
     parser.add_argument("--device", choices=["cpu", "cuda", "mps"], default=None)
     parser.add_argument("--device-index", type=int, default=None)
@@ -83,6 +84,7 @@ def _pipeline_options(args: argparse.Namespace, corpus: bool) -> dict:
         segment_buffer_s=args.segment_buffer,
         min_ipu_ms=args.min_ipu_ms,
         single_speaker=args.single_speaker,
+        num_speakers=args.num_speakers,
         normalize_volume=args.normalize_volume,
         context=Path(args.context_file).read_text(encoding="utf-8") if args.context_file else args.context,
     )

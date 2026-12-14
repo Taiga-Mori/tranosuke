@@ -41,7 +41,6 @@ python -m tranosuke corpus sample/sample.wav --output-dir output
 
 ## 注意点
 
-- Hugging Faceトークンが未設定だと話者分離は実行できません
 - 長い音声や話者数が多い音声は時間がかかります
 - ノイズ低減はDeepFilterNetの公式バイナリに依存します
 - GPUを指定しても環境上使えない場合はCPUへフォールバックすることがあります
@@ -54,7 +53,8 @@ python -m tranosuke corpus sample/sample.wav --output-dir output
 
 とらのすけは、以下のライブラリ、モデル、ツール、データ資源に支えられています。
 
-- [pyannote.audio](https://github.com/pyannote/pyannote-audio) / [pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1): 話者分離
+- [DiariZen](https://github.com/BUTSpeechFIT/DiariZen) / [BUT-FIT/diarizen-wavlm-large-s80-md-v2](https://huggingface.co/BUT-FIT/diarizen-wavlm-large-s80-md-v2): 話者分離（コードを取り込んでいます。[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）
+- [pyannote.audio](https://github.com/pyannote/pyannote-audio): 話者分離のパイプライン
 - [faster-whisper](https://github.com/SYSTRAN/faster-whisper): Whisper書き起こし
 - [Qwen3-ASR](https://github.com/QwenLM/Qwen3-ASR) / [Ruby-ASR-1.7B](https://huggingface.co/hshispeech/Ruby-ASR-1.7B): Ruby-ASR 書き起こし
 - [pydomino](https://github.com/DwangoMediaVillage/pydomino): 音素アラインメント
@@ -77,4 +77,4 @@ python -m tranosuke corpus sample/sample.wav --output-dir output
 - 商用の目的で使うことはできません。
 - 配布するときは、受け取る人にライセンスの全文（または上の URL）と、LICENSE.md の先頭にある `Required Notice:` の行を渡してください。
 
-とらのすけが実行時に使うライブラリ・モデル・辞書は、それぞれのライセンスに従います（上の「謝辞」を参照）。たとえば、話者分離のモデル pyannote/speaker-diarization-community-1 は CC BY 4.0、Ruby-ASR-1.7B と Qwen3-ASR は Apache-2.0 です。論文などで使う場合は、各プロジェクトが求める文献も引用してください。
+とらのすけが実行時に使うライブラリ・モデル・辞書は、それぞれのライセンスに従います（上の「謝辞」を参照）。たとえば、話者分離のモデル BUT-FIT/diarizen-wavlm-large-s80-md-v2 は CC BY-NC 4.0（非商用）、話者の声を比べるモデル pyannote/wespeaker-voxceleb-resnet34-LM は CC BY 4.0、Ruby-ASR-1.7B と Qwen3-ASR は Apache-2.0 です。論文などで使う場合は、各プロジェクトが求める文献も引用してください。

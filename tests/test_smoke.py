@@ -597,3 +597,24 @@ def test_gui_shows_corpus_statistics(tmp_path, monkeypatch):
     monkeypatch.setattr(gui.st, "dataframe", lambda table, **kwargs: tables.append(table))
     gui._show_stats(tmp_path)
     assert len(tables) == 1 and tables[0].iat[0, 0] == 2
+
+
+def test_diarizen_base_model_specifications():
+    """DiariZen のモデルの土台が、素の pyannote.audio の上で正しい仕様を作るか。"""
+    from tranosuke.third_party.diarizen.base import DiariZenBaseModel
+
+    model = DiariZenBaseModel(max_speakers_per_chunk=4, max_speakers_per_frame=4, duration=16)
+    spec = model.specifications
+    assert spec.duration == 16
+    assert len(spec.classes) == 4
+    assert spec.powerset and spec.powerset_max_classes == 4
+    # 4 人までの同時発話を表す組み合わせの数
+    assert model.powerset.num_powerset_classes == 16
+
+
+def test_diarization_uses_no_huggingface_token():
+    """話者分離のモデルが、トークンの要らないものになっているか。"""
+    from tranosuke import diarization
+
+    assert diarization.DIARIZATION_REPO == "BUT-FIT/diarizen-wavlm-large-s80-md-v2"
+    assert "pyannote/speaker-diarization-community-1" not in open("tranosuke/transcription.py", encoding="utf-8").read()

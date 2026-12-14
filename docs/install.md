@@ -6,8 +6,6 @@
 
 - Python 3.10 系
 - conda環境名: `tranosuke`
-- Hugging Face アカウント
-- `pyannote/speaker-diarization-community-1` の利用規約への同意
 
 ## インストール
 
@@ -122,13 +120,8 @@ uv pip install --python .venv/bin/python "$PARENT"/wheels/pydomino-*.whl
 
 ## Hugging Face トークン設定
 
-話者分離には Hugging Face のアクセストークンが必要です。
-
-1. [Hugging Face](https://huggingface.co) でアカウントを作成
-2. [pyannote/speaker-diarization-community-1](https://hf.co/pyannote/speaker-diarization-community-1) の利用規約に同意
-3. [アクセストークン発行ページ](https://hf.co/settings/tokens) で `Read` 権限のトークンを作成
-
-CLIでトークン保存:
+とらのすけが使うモデルはすべて、アカウントも利用条件への同意も要りません。トークンの設定は不要です。
+自分で用意した、取得に許可の要るモデルを使う場合だけ、次のように保存できます。
 
 ```bash
 python -m tranosuke token hf_xxx
@@ -151,7 +144,7 @@ pytest tests
 ```
 
 `sample/` の音声を使って、wav変換と形態素解析を数秒で確認します。  
-コーパス一括作成まで通す場合は、Hugging Face トークンを設定したうえで次を実行します（Whisper は `tiny` モデルを使います）。
+コーパス一括作成まで通す場合は、次を実行します（Whisper は `tiny` モデルを使います）。
 
 ```bash
 TRANOSUKE_RUN_SLOW=1 pytest tests

@@ -50,7 +50,7 @@ Apple Silicon の Mac で GPU（MPS）を使う場合:
 python -m tranosuke transcribe input.wav --device mps
 ```
 
-MPS で動くのは話者分離（pyannote）と Ruby-ASR です。Whisper（faster-whisper）は MPS に対応していないため、MPS を選んでも CPU で動きます。音素アラインメントとノイズ低減は常に CPU です。
+MPS で動くのは話者分離（DiariZen）と Ruby-ASR です。Whisper（faster-whisper）は MPS に対応していないため、MPS を選んでも CPU で動きます。音素アラインメントとノイズ低減は常に CPU です。
 
 話者ごとに別々のファイルで録った場合（話者は指定した順に A、B、C）:
 
@@ -78,7 +78,7 @@ python -m tranosuke transcribe input.wav --model-name large-v3 --beam-size 10
 
 処理内容:
 
-- pyannoteで話者区間を検出（話者区間が重ならない `exclusive_speaker_diarization` を使用）
+- DiariZen で話者区間を検出（話者区間が重ならない `exclusive_speaker_diarization` を使用）
 - 同一話者の短い隙間を結合
 - 無音区間検出でIPU候補を分割・微調整
 - `--min-ipu-ms` 未満の区間を捨てる

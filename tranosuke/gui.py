@@ -80,6 +80,15 @@ def _recording_inputs(key: str) -> tuple[str | list[str], str, bool]:
     return inputs, mode, remove_bleed
 
 
+def _num_speakers_input(key: str) -> int | None:
+    value = st.number_input(
+        "話者の人数（わかれば）",
+        min_value=0, max_value=20, value=0, step=1, key=f"{key}_num_speakers",
+        help="0 のときは自動で推定します。人数がわかっているときは入れると、話者分離が正しくなりやすいです。",
+    )
+    return int(value) or None
+
+
 def _context_input(key: str) -> str:
     return st.text_area(
         "文脈（任意）",
@@ -176,6 +185,7 @@ def _ensure_startup_assets() -> None:
 
 def _save_token_form() -> None:
     current_token = read_user_config().get("HUGGINGFACE_ACCESS_TOKEN", "")
+    st.caption("とらのすけが使うモデルはトークンなしで取得できます。自分で用意した、取得に許可の要るモデルを使うときだけ設定してください。")
     token = st.text_input("Hugging Face アクセストークン", value=current_token, type="password")
     if st.button("トークンを保存"):
         save_huggingface_token(token)
@@ -306,6 +316,7 @@ def _transcription_tab() -> None:
         value=False,
         key="transcribe_single_speaker",
     )
+    num_speakers = _num_speakers_input("transcribe")
     normalize_volume = st.checkbox(
         "書き起こしの前に音量をそろえる",
         value=False,
@@ -323,6 +334,7 @@ def _transcription_tab() -> None:
         segment_buffer_s=segment_buffer_s,
         min_ipu_ms=int(round(min_ipu_s * 1000)),
         single_speaker=single_speaker,
+        num_speakers=num_speakers,
         normalize_volume=normalize_volume,
         context=context,
     )
@@ -419,6 +431,7 @@ def _corpus_tab() -> None:
         value=False,
         key="corpus_single_speaker",
     )
+    num_speakers = _num_speakers_input("corpus")
     normalize_volume = st.checkbox(
         "書き起こしの前に音量をそろえる",
         value=False,
@@ -437,6 +450,7 @@ def _corpus_tab() -> None:
         segment_buffer_s=segment_buffer_s,
         min_ipu_ms=int(round(min_ipu_s * 1000)),
         single_speaker=single_speaker,
+        num_speakers=num_speakers,
         normalize_volume=normalize_volume,
         context=context,
     )

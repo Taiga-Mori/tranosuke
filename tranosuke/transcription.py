@@ -15,11 +15,11 @@ import soundfile as sf
 import torch
 import yaml
 from faster_whisper import WhisperModel
-from pyannote.audio import Pipeline
 from pyannote.audio.pipelines.utils.hook import ProgressHook
 from pyannote.core import Segment
 
 from tranosuke.config import detect_device, get_app_paths, read_user_config
+from tranosuke.diarization import diarize, load_diarization_pipeline
 from tranosuke.media import convert_media_to_wavs, normalize_wav_volume
 from tranosuke.utils import float_to_timecode, timecode_integer_digits
 
@@ -314,13 +314,6 @@ def _speaker_label_to_name(speaker_id: str) -> str:
     return chr(ord("A") + index)
 
 
-def _load_huggingface_token() -> str:
-    token = read_user_config().get("HUGGINGFACE_ACCESS_TOKEN")
-    if not token:
-        raise ValueError("Hugging Face のアクセストークンが未設定です。")
-    return token
-
-
 KANJI_DIGITS = "〇一二三四五六七八九"
 KANJI_SMALL_UNITS = [(1000, "千"), (100, "百"), (10, "十")]
 KANJI_LARGE_UNITS = [(10**12, "兆"), (10**8, "億"), (10**4, "万")]
@@ -445,62 +438,6 @@ def _prepare_runtime_device(device: str | None, device_index: int | None) -> tup
     torch.cuda.set_device(index)
     torch.empty(1, device=f"cuda:{index}")
     return "cuda", index
-
-
-def _patch_hf_hub_download_auth_keyword() -> None:
-    import huggingface_hub
-    import pyannote.audio.core.inference as pyannote_inference
-    import pyannote.audio.core.model as pyannote_model
-    import pyannote.audio.core.pipeline as pyannote_pipeline
-    import pyannote.audio.pipelines.speaker_verification as pyannote_speaker_verification
-
-    original = huggingface_hub.hf_hub_download
-    if "use_auth_token" in inspect.signature(original).parameters:
-        return
-    if getattr(original, "_tranosuke_auth_keyword_compat", False):
-        return
-
-    def compatible_hf_hub_download(*args, **kwargs):
-        if "use_auth_token" in kwargs and "token" not in kwargs:
-            kwargs["token"] = kwargs.pop("use_auth_token")
-        return original(*args, **kwargs)
-
-    compatible_hf_hub_download._tranosuke_auth_keyword_compat = True
-    huggingface_hub.hf_hub_download = compatible_hf_hub_download
-    for module in [
-        pyannote_inference,
-        pyannote_model,
-        pyannote_pipeline,
-        pyannote_speaker_verification,
-    ]:
-        if hasattr(module, "hf_hub_download"):
-            module.hf_hub_download = compatible_hf_hub_download
-
-
-def _allow_pyannote_torch_checkpoint_globals() -> None:
-    import torch
-    from pyannote.audio.core.task import Problem, Resolution, Specifications
-
-    if hasattr(torch.serialization, "add_safe_globals"):
-        torch.serialization.add_safe_globals([Problem, Resolution, Specifications])
-
-
-def _load_diarization_pipeline(token: str, device: str, device_index: int | None = None) -> Pipeline:
-    _patch_hf_hub_download_auth_keyword()
-    _allow_pyannote_torch_checkpoint_globals()
-    kwargs = {}
-    parameters = inspect.signature(Pipeline.from_pretrained).parameters
-    if "token" in parameters:
-        kwargs["token"] = token
-    else:
-        kwargs["use_auth_token"] = token
-    pipeline = Pipeline.from_pretrained("pyannote/speaker-diarization-community-1", **kwargs)
-
-    if device == "cuda":
-        pipeline.to(torch.device(f"cuda:{device_index or 0}"))
-    elif device == "mps":
-        pipeline.to(torch.device("mps"))
-    return pipeline
 
 
 def _detect_non_silent_chunks(
@@ -738,7 +675,7 @@ def load_transcription_models(
         if whisper_device == "cuda" and device_index is not None:
             whisper_kwargs["device_index"] = device_index
         model = WhisperModel(whisper_model_name, **whisper_kwargs)
-    pipeline = _load_diarization_pipeline(_load_huggingface_token(), runtime_device, device_index)
+    pipeline = load_diarization_pipeline(runtime_device, device_index)
     return TranscriptionModels(
         model_name=model_name,
         custom_model=custom_model,
@@ -764,6 +701,7 @@ def transcribe_ipus(
     progress_callback: ProgressCallback | None = None,
     min_ipu_ms: int = DEFAULT_MIN_IPU_MS,
     single_speaker: bool = False,
+    num_speakers: int | None = None,
     models: TranscriptionModels | None = None,
     context: str = "",
 ) -> pd.DataFrame:
@@ -795,7 +733,7 @@ def transcribe_ipus(
 
     _report_progress(progress_callback, 0.12, "話者分離を実行しています")
     with ProgressHook() as hook:
-        diarization = pipeline({"waveform": waveform, "sample_rate": sample_rate}, hook=hook)
+        diarization = diarize(pipeline, waveform, sample_rate, num_speakers=num_speakers, hook=hook)
 
     ipus = []
     id_digits = timecode_integer_digits(len(wav) / sample_rate)
@@ -991,6 +929,7 @@ def transcribe_recording(
     progress_callback: ProgressCallback | None = None,
     min_ipu_ms: int = DEFAULT_MIN_IPU_MS,
     single_speaker: bool = False,
+    num_speakers: int | None = None,
     context: str = "",
 ) -> pd.DataFrame:
     """prepare_recording でそろえた録音を書き起こす。
@@ -1014,6 +953,7 @@ def transcribe_recording(
             device_index=device_index,
             progress_callback=progress_callback,
             single_speaker=single_speaker,
+            num_speakers=num_speakers,
             **options,
         )
 
@@ -1052,6 +992,7 @@ def transcribe_media_to_ipu_csv(
     progress_callback: ProgressCallback | None = None,
     min_ipu_ms: int = DEFAULT_MIN_IPU_MS,
     single_speaker: bool = False,
+    num_speakers: int | None = None,
     normalize_volume: bool = False,
     recording_mode: str = "auto",
     remove_bleed: bool = True,
@@ -1091,6 +1032,7 @@ def transcribe_media_to_ipu_csv(
         progress_callback=transcribe_progress,
         min_ipu_ms=min_ipu_ms,
         single_speaker=single_speaker,
+        num_speakers=num_speakers,
         context=context,
     )
     csv_path = prepared.output_dir / "IPU.csv"

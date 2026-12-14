@@ -46,6 +46,7 @@ def build_corpus(
     progress_callback: ProgressCallback | None = None,
     min_ipu_ms: int = DEFAULT_MIN_IPU_MS,
     single_speaker: bool = False,
+    num_speakers: int | None = None,
     normalize_volume: bool = False,
     recording_mode: str = "auto",
     remove_bleed: bool = True,
@@ -86,6 +87,7 @@ def build_corpus(
         progress_callback=transcribe_progress,
         min_ipu_ms=min_ipu_ms,
         single_speaker=single_speaker,
+        num_speakers=num_speakers,
         context=context,
     )
     _report_progress(progress_callback, 0.68, "形態素解析を実行しています")
