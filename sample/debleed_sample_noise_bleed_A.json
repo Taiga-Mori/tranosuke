@@ -1,0 +1,235 @@
+{
+ "params": {
+  "sr": 16000,
+  "hpf_hz": 60.0,
+  "margin": 32,
+  "block": 256,
+  "n_part": 12,
+  "mu_max": 0.5,
+  "adapt_mode": "far_single",
+  "near_hold_ms": 300.0,
+  "dtd_ratio_db": 6.0,
+  "passes": 2,
+  "drift_threshold": 2.0,
+  "min_delay_ms": 0.0,
+  "delay_tol_ms": 1.0,
+  "aes": true,
+  "aes_t60": 0.3,
+  "aes_pow_path": true,
+  "aes_beta": 0.7,
+  "aes_floor_db": -25.0,
+  "aes_absent_db": -30.0,
+  "aes_dd_alpha": 0.6,
+  "aes_near_thr_db": 3.0,
+  "aes_pre_ms": 60.0,
+  "aes_post_ms": 250.0,
+  "aes_n_bands": 48,
+  "aes_cng": 1.0,
+  "aes_refine": 1,
+  "aes_res_cap": true,
+  "warm_sec": 60.0
+ },
+ "n_mics": 3,
+ "n_samples": 923040,
+ "peaks": [
+  0.7184419661375567,
+  0.7197446020926112,
+  0.6248535758202688
+ ],
+ "delay_repairs": [],
+ "clock_drift": {
+  "1-2": 0.0,
+  "1-3": 0.0,
+  "2-3": 0.0
+ },
+ "delays": {
+  "2->1": {
+   "bulk_delay": 51.215923017009125,
+   "drift": 0.0,
+   "intercept": 51.215923017009125,
+   "n_blocks": 1,
+   "n_inliers": 1,
+   "strength": 0.760628142827779
+  },
+  "3->1": {
+   "bulk_delay": 74.76626711965297,
+   "drift": 0.0,
+   "intercept": 74.76626711965297,
+   "n_blocks": 1,
+   "n_inliers": 1,
+   "strength": 0.5268069593288567
+  },
+  "1->2": {
+   "bulk_delay": 51.25878548187383,
+   "drift": 0.0,
+   "intercept": 51.25878548187383,
+   "n_blocks": 1,
+   "n_inliers": 1,
+   "strength": 0.5703453390753295
+  },
+  "3->2": {
+   "bulk_delay": 60.82029159483608,
+   "drift": 0.0,
+   "intercept": 60.82029159483608,
+   "n_blocks": 1,
+   "n_inliers": 1,
+   "strength": 0.47913805225158046
+  },
+  "1->3": {
+   "bulk_delay": 74.73378264966243,
+   "drift": 0.0,
+   "intercept": 74.73378264966243,
+   "n_blocks": 1,
+   "n_inliers": 1,
+   "strength": 0.6356429481558994
+  },
+  "2->3": {
+   "bulk_delay": 60.76829852992423,
+   "drift": 0.0,
+   "intercept": 60.76829852992423,
+   "n_blocks": 1,
+   "n_inliers": 1,
+   "strength": 0.7460002547684876
+  }
+ },
+ "mics": [
+  {
+   "pass1": {
+    "warm_adapted": true,
+    "aec": {
+     "adapted": true,
+     "n_refs": 2,
+     "fg_updates": 266,
+     "bg_resets": 0,
+     "final_leak": 0.005,
+     "median_leak": 0.004999999888241291,
+     "warm_start": true
+    },
+    "aec_sec": 2.0
+   },
+   "pass2": {
+    "warm_adapted": true,
+    "aec": {
+     "adapted": true,
+     "n_refs": 2,
+     "fg_updates": 246,
+     "bg_resets": 0,
+     "final_leak": 0.005,
+     "median_leak": 0.004999999888241291,
+     "warm_start": true
+    },
+    "aec_sec": 1.8,
+    "aes": {
+     "mean_gain": 0.14278304139959305,
+     "near_presence_ratio": 0.2740251791286953,
+     "n_bands": 40,
+     "n_refs": 2
+    },
+    "aes_sec": 3.1
+   },
+   "refine1": {
+    "aes": {
+     "mean_gain": 0.29431464702877186,
+     "near_presence_ratio": 0.3442017401694711,
+     "n_bands": 40,
+     "n_refs": 2
+    },
+    "aes_sec": 3.0
+   }
+  },
+  {
+   "pass1": {
+    "warm_adapted": true,
+    "aec": {
+     "adapted": true,
+     "n_refs": 2,
+     "fg_updates": 165,
+     "bg_resets": 0,
+     "final_leak": 0.005,
+     "median_leak": 0.005803758278489113,
+     "warm_start": true
+    },
+    "aec_sec": 1.7
+   },
+   "pass2": {
+    "warm_adapted": true,
+    "aec": {
+     "adapted": true,
+     "n_refs": 2,
+     "fg_updates": 158,
+     "bg_resets": 0,
+     "final_leak": 0.005,
+     "median_leak": 0.004999999888241291,
+     "warm_start": true
+    },
+    "aec_sec": 1.6,
+    "aes": {
+     "mean_gain": 0.27349390741039536,
+     "near_presence_ratio": 0.5341988657047476,
+     "n_bands": 40,
+     "n_refs": 2
+    },
+    "aes_sec": 2.9
+   },
+   "refine1": {
+    "aes": {
+     "mean_gain": 0.4873184407373807,
+     "near_presence_ratio": 0.5862109053554659,
+     "n_bands": 40,
+     "n_refs": 2
+    },
+    "aes_sec": 3.3
+   }
+  },
+  {
+   "pass1": {
+    "warm_adapted": true,
+    "aec": {
+     "adapted": true,
+     "n_refs": 2,
+     "fg_updates": 303,
+     "bg_resets": 0,
+     "final_leak": 0.005,
+     "median_leak": 0.004999999888241291,
+     "warm_start": true
+    },
+    "aec_sec": 1.9
+   },
+   "pass2": {
+    "warm_adapted": true,
+    "aec": {
+     "adapted": true,
+     "n_refs": 2,
+     "fg_updates": 267,
+     "bg_resets": 0,
+     "final_leak": 0.005,
+     "median_leak": 0.004999999888241291,
+     "warm_start": true
+    },
+    "aec_sec": 2.0,
+    "aes": {
+     "mean_gain": 0.12344754654085001,
+     "near_presence_ratio": 0.245375560995813,
+     "n_bands": 40,
+     "n_refs": 2
+    },
+    "aes_sec": 3.2
+   },
+   "refine1": {
+    "aes": {
+     "mean_gain": 0.24198602413779174,
+     "near_presence_ratio": 0.33415936038289884,
+     "n_bands": 40,
+     "n_refs": 2
+    },
+    "aes_sec": 2.9
+   }
+  }
+ ],
+ "inputs": [
+  "/misc/home/mori/tranosuke/sample/sample_noise_bleed_A.wav",
+  "/misc/home/mori/tranosuke/sample/sample_noise_bleed_B.wav",
+  "/misc/home/mori/tranosuke/sample/sample_noise_bleed_C.wav"
+ ],
+ "input_sr": 16000
+}
