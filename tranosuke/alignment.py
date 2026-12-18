@@ -187,8 +187,9 @@ def _align_ipus(
 
         ipu_start = max(float(ipu_row["startTime"]), 0.0)
         ipu_end = min(float(ipu_row["endTime"]), len(audio) / sample_rate)
-        previous_ipus = sorted_ipus[sorted_ipus["endTime"] <= ipu_start]
-        next_ipus = sorted_ipus[sorted_ipus["startTime"] >= ipu_end]
+        same_speaker = sorted_ipus[sorted_ipus["speaker"].astype(str) == str(ipu_row["speaker"])]
+        previous_ipus = same_speaker[same_speaker["endTime"] <= ipu_start]
+        next_ipus = same_speaker[same_speaker["startTime"] >= ipu_end]
         previous_boundary = float(previous_ipus["endTime"].max()) if not previous_ipus.empty else 0.0
         next_boundary = float(next_ipus["startTime"].min()) if not next_ipus.empty else len(audio) / sample_rate
         max_left_buffer = max(ipu_start - previous_boundary, 0.0)

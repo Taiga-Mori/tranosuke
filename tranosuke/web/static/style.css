@@ -129,9 +129,49 @@ dialog > * + * { margin-top: 10px; }
 #helpBody ul { margin: 0; padding-left: 1.2em; }
 #helpBody .inline-icon { display: inline-grid; vertical-align: -4px; color: var(--accent); }
 
+/* 書き起こしの修正 */
+.editor { width: calc(100% - 24px); max-width: none; height: calc(100% - 24px); max-height: none; display: flex; flex-direction: column; }
+.editor > * + * { margin-top: 8px; }
+.editor-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 10px; }
+.editor-table { min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: #1a150f; }
+.editor-row { display: grid; grid-template-columns: 72px 92px 92px minmax(0, 1fr) 64px 34px; gap: 4px; align-items: center; padding: 2px 6px; border-bottom: 1px solid #241d15; }
+.editor-row.head { position: sticky; top: 0; z-index: 1; background: #241d15; color: var(--muted); font-size: .82rem; padding: 5px 6px; }
+.editor-row.head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor-row[aria-selected=true] { background: #3a2d12; }
+.editor-row .cell { min-height: 29px; padding: 3px 6px; border-color: transparent; background: transparent; }
+.editor-row .cell:hover, .editor-row .cell:focus { border-color: var(--edge); background: var(--field); }
+.editor-row .cell.score { display: grid; align-items: center; justify-content: end; color: var(--muted); font-size: .82rem; font-variant-numeric: tabular-nums; }
+.editor-row .cell.score.low { color: var(--orange); font-weight: 700; }
+.editor-row button { min-height: 27px; min-width: 28px; padding: 1px 4px; }
+.editor-detail { min-height: 0; overflow: auto; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #1a150f; }
+.editor-detail > * + * { margin-top: 6px; }
+.editor-detail audio { width: 100%; height: 34px; }
+.detail-title { font-weight: 700; color: var(--accent); }
+.detail-hint { margin: 0; color: var(--muted); font-size: .82rem; }
+.detail-text { margin: 0; font-size: 1.05rem; line-height: 1.8; }
+.detail-text .low { border-radius: 3px; background: #6a4a06; color: #ffe9a6; }
+.context-list { display: grid; gap: 2px; }
+.context-row { display: grid; grid-template-columns: 56px 22px minmax(0, 1fr); gap: 6px; align-items: center; min-height: 28px; padding: 2px 4px; border: 0; border-radius: 6px; background: transparent; text-align: left; font-size: .88rem; }
+.context-row:hover { background: #2c241a; }
+.context-row[aria-selected=true] { background: #3a2d12; }
+.context-time { color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
+.context-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#editorStatus { min-height: 1.4em; color: var(--muted); font-size: .9rem; white-space: pre-wrap; }
+#editorStatus.error { color: #ff9c8a; }
+.stats-dialog { width: min(900px, calc(100% - 24px)); max-height: 86vh; overflow: auto; }
+#statsBody h3 { margin: 12px 0 4px; font-size: 1rem; color: var(--accent); }
+.stats-table { width: 100%; border-collapse: collapse; font-size: .88rem; }
+.stats-table th, .stats-table td { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; }
+.stats-table th { color: var(--muted); font-weight: 600; text-align: right; }
+.stats-table th:first-child, .stats-table td:first-child { text-align: left; }
+#exportFormats { grid-auto-flow: row; }
+
 @media (max-width: 900px) {
   body { display: block; overflow: auto; height: auto; }
   .workbench, .column { display: block; }
   .panel { margin-bottom: 12px; overflow: visible; }
   .panel-body { overflow: visible; }
+  .editor-body { display: block; overflow: auto; }
+  .editor-table { max-height: 50vh; }
+  .editor-detail { margin-top: 10px; }
 }

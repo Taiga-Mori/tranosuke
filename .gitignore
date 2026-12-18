@@ -222,3 +222,6 @@ models/
 
 # install.sh / install.bat が選んだ PyTorch の種類
 .torch-variant
+
+# uv sync で作り直されるので追跡しない
+uv.lock

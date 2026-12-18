@@ -142,7 +142,8 @@ def validate_ipus(df: pd.DataFrame) -> list[str]:
 def save_ipus(output_dir: str | Path, df: pd.DataFrame) -> tuple[Path, Path | None]:
     """直した IPU の表を IPU.csv に保存する。元の IPU.csv は IPU.csv.<日時>.bak に控える。
 
-    書き起こしは形態素解析・アラインメントで扱える形に正規化し、空になった行は除く。
+    書き起こしは形態素解析・アラインメントで扱える形に正規化する。中身が空の行は、
+    相手の声に埋もれて書き起こせなかった区間の印として残す（消すには行ごと削除する）。
     IPUID と tier は、開始時刻と話者から付け直す。戻り値は (保存した IPU.csv, 控え)。
     """
     from tranosuke.transcription import normalize_ipu_text
@@ -156,7 +157,6 @@ def save_ipus(output_dir: str | Path, df: pd.DataFrame) -> tuple[Path, Path | No
     df["startTime"] = df["startTime"].astype(float).round(3)
     df["endTime"] = df["endTime"].astype(float).round(3)
     df["IPU"] = df["IPU"].fillna("").astype(str).map(normalize_ipu_text)
-    df = df[df["IPU"] != ""]
     previous = load_ipus(output_dir) if (output_dir / "IPU.csv").exists() else None
     name = (
         str(previous["filename"].iloc[0])

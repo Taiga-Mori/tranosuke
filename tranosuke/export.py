@@ -174,6 +174,7 @@ def write_ca_transcript(df_ipu: pd.DataFrame, path: Path) -> Path:
     lines = [
         "# 会話分析の書式（簡易版）。とらのすけが IPU.csv から自動で作ったもの。",
         f"# [ はほかの人の発話と重なって始まった発話、( ) 内の数字は {CA_MIN_GAP_S} 秒以上の間（秒）。",
+        "# (( )) 内はとらのすけの注記。",
         "",
     ]
     latest_end: dict[str, float] = {}
@@ -184,6 +185,9 @@ def write_ca_transcript(df_ipu: pd.DataFrame, path: Path) -> Path:
             lines.append(f"{indent}({start - overall_end:.1f})")
         overlapped = any(other != speaker and other_end > start for other, other_end in latest_end.items())
         text = "" if pd.isna(row.IPU) else str(row.IPU)
+        if not text.strip():
+            # 相手の発話にすっぽり入っていて書き起こせなかった区間
+            text = "(( 聞き取れず ))"
         lines.append(f"{str(number).rjust(width)}  {speaker}: {'[' if overlapped else ''}{text}")
         latest_end[speaker] = max(latest_end.get(speaker, 0.0), end)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")

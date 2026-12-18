@@ -7,23 +7,28 @@ from pathlib import Path
 
 import yaml
 
-from tranosuke.utils import download_and_extract, download_file, download_json
+from tranosuke.utils import download_and_extract, download_file
 
 
 UNIDIC_CSJ_URL = "https://clrd.ninjal.ac.jp/unidic_archive/2302/unidic-csj-202302.zip"
 PYDOMINO_MODEL_URL = (
     "https://github.com/DwangoMediaVillage/pydomino/raw/main/onnx_model/phoneme_transition_model.onnx"
 )
-DEEPFILTERNET_RELEASES_API = "https://api.github.com/repos/Rikorose/DeepFilterNet/releases/latest"
+# ノイズ除去に使う MossFormerGAN の重み（Apache-2.0。ClearerVoice-Studio の公式の重み）
+MOSSFORMERGAN_REPO = "alibabasglab/MossFormerGAN_SE_16K"
+MOSSFORMERGAN_FILE = "last_best_checkpoint.pt"
+# ffmpeg の版は 9.1 に固定する（「最新」にすると、版によって afftdn の効き方と遅れが変わり、
+# ノイズ除去の結果が黙って変わってしまうため。2026-12-15 に決定）。
+FFMPEG_VERSION = "9.1"
 # (system, arm) -> 静的ビルドの ffmpeg 配布URL。macOS/Linux は martin-riedl.de、Windows は gyan.dev。
 FFMPEG_DOWNLOAD_URLS = {
-    ("Darwin", True): "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffmpeg.zip",
-    ("Darwin", False): "https://ffmpeg.martin-riedl.de/redirect/latest/macos/amd64/release/ffmpeg.zip",
-    ("Linux", True): "https://ffmpeg.martin-riedl.de/redirect/latest/linux/arm64/release/ffmpeg.zip",
-    ("Linux", False): "https://ffmpeg.martin-riedl.de/redirect/latest/linux/amd64/release/ffmpeg.zip",
-    ("Windows", False): "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+    ("Darwin", True): "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffmpeg.zip",
+    ("Darwin", False): "https://ffmpeg.martin-riedl.de/download/macos/amd64/1795212433_9.1/ffmpeg.zip",
+    ("Linux", True): "https://ffmpeg.martin-riedl.de/download/linux/arm64/1795204341_9.1/ffmpeg.zip",
+    ("Linux", False): "https://ffmpeg.martin-riedl.de/download/linux/amd64/1795205506_9.1/ffmpeg.zip",
+    ("Windows", False): "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip",
     # Windows on ARM は x64 エミュレーションで動く
-    ("Windows", True): "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+    ("Windows", True): "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip",
 }
 
 
@@ -37,8 +42,6 @@ class AppPaths:
     config_path: Path
     unidic_dir: Path
     phoneme_model_path: Path
-    deepfilter_dir: Path
-    deepfilter_binary_path: Path
     ffmpeg_dir: Path
     ffmpeg_binary_path: Path
     system: str
@@ -121,7 +124,6 @@ def get_app_paths() -> AppPaths:
     system = platform.system()
     machine = platform.machine().lower()
 
-    deepfilter_binary = "deep-filter.exe" if system == "Windows" else "deep-filter"
     ffmpeg_binary = "ffmpeg.exe" if system == "Windows" else "ffmpeg"
     return AppPaths(
         base_dir=base_dir,
@@ -132,8 +134,6 @@ def get_app_paths() -> AppPaths:
         config_path=cache_dir / "config.yaml",
         unidic_dir=models_dir / "unidic-csj-202302",
         phoneme_model_path=models_dir / "phoneme_transition_model.onnx",
-        deepfilter_dir=tools_dir / "deepfilternet",
-        deepfilter_binary_path=tools_dir / "deepfilternet" / deepfilter_binary,
         ffmpeg_dir=tools_dir / "ffmpeg",
         ffmpeg_binary_path=tools_dir / "ffmpeg" / ffmpeg_binary,
         system=system,
@@ -162,108 +162,19 @@ def _ensure_phoneme_model(paths: AppPaths) -> None:
     download_file(PYDOMINO_MODEL_URL, paths.phoneme_model_path)
 
 
-def _deepfilter_platform_tokens(paths: AppPaths) -> list[str]:
-    if paths.system == "Darwin":
-        if paths.machine in {"arm64", "aarch64"}:
-            return ["deep-filter", "apple-darwin", "aarch64"]
-        return ["deep-filter", "apple-darwin", "x86_64"]
+def ensure_mossformergan_weights() -> Path:
+    """ノイズ除去（MossFormerGAN）の重みを用意する。初めて使うときに Hugging Face から落とす。"""
+    from huggingface_hub import hf_hub_download
 
-    if paths.system == "Windows":
-        return ["deep-filter", "windows", "x86_64"]
-
-    if paths.system == "Linux":
-        if paths.machine in {"arm64", "aarch64"}:
-            return ["deep-filter", "linux", "aarch64"]
-        return ["deep-filter", "linux", "x86_64"]
-
-    raise RuntimeError(f"Unsupported platform for DeepFilterNet: {paths.system} / {paths.machine}")
-
-
-def _select_deepfilter_asset(paths: AppPaths, release_data: dict) -> dict:
-    assets = release_data.get("assets", [])
-    tokens = _deepfilter_platform_tokens(paths)
-
-    preferred_assets = []
-    fallback_assets = []
-    for asset in assets:
-        name = asset.get("name", "").lower()
-        if "deep-filter" not in name:
-            continue
-        if all(token in name for token in tokens[1:]):
-            preferred_assets.append(asset)
-        elif all(token in name for token in tokens[:2]):
-            fallback_assets.append(asset)
-
-    for asset in preferred_assets + fallback_assets:
-        if asset.get("browser_download_url"):
-            return asset
-
-    raise RuntimeError(
-        "DeepFilterNet のこの環境向け公式バイナリが見つかりませんでした。"
-    )
-
-
-def _locate_deepfilter_binary(search_dir: Path, system: str) -> Path:
-    binary_name = "deep-filter.exe" if system == "Windows" else "deep-filter"
-    candidates = [path for path in search_dir.rglob(binary_name) if path.is_file()]
-    if not candidates:
-        fallback_names = ["deep-filter"]
-        if system == "Windows":
-            fallback_names.append("deep-filter.exe")
-        candidates = [
-            path
-            for path in search_dir.rglob("*")
-            if path.is_file() and any(path.name.startswith(name) for name in fallback_names)
-        ]
-    if not candidates:
-        raise FileNotFoundError(f"DeepFilterNet binary not found under: {search_dir}")
-    candidates.sort(key=lambda path: (len(path.parts), str(path)))
-    return candidates[0]
-
-
-def _flatten_single_nested_directory(target_dir: Path) -> None:
-    children = list(target_dir.iterdir())
-    if len(children) != 1 or not children[0].is_dir():
-        return
-
-    nested_dir = children[0]
-    for child in nested_dir.iterdir():
-        shutil.move(str(child), target_dir / child.name)
-    nested_dir.rmdir()
-
-
-def ensure_denoise_runtime() -> AppPaths:
-    """Download the official DeepFilterNet runtime when it is needed."""
     paths = get_app_paths()
     _ensure_directories(paths)
-
-    if paths.deepfilter_binary_path.exists():
-        paths.deepfilter_binary_path.chmod(0o755)
-        return paths
-
-    if paths.deepfilter_dir.exists():
-        try:
-            binary_path = _locate_deepfilter_binary(paths.deepfilter_dir, paths.system)
-            if binary_path != paths.deepfilter_binary_path:
-                shutil.copy2(binary_path, paths.deepfilter_binary_path)
-                binary_path = paths.deepfilter_binary_path
-            binary_path.chmod(0o755)
-            return paths
-        except FileNotFoundError:
-            pass
-
-    release_data = download_json(DEEPFILTERNET_RELEASES_API)
-    asset = _select_deepfilter_asset(paths, release_data)
-    archive_name = asset["name"]
-    download_and_extract(asset["browser_download_url"], paths.deepfilter_dir, archive_name=archive_name)
-    if not paths.deepfilter_binary_path.exists():
-        _flatten_single_nested_directory(paths.deepfilter_dir)
-    binary_path = _locate_deepfilter_binary(paths.deepfilter_dir, paths.system)
-    if binary_path != paths.deepfilter_binary_path:
-        shutil.copy2(binary_path, paths.deepfilter_binary_path)
-        binary_path = paths.deepfilter_binary_path
-    binary_path.chmod(0o755)
-    return paths
+    target = paths.models_dir / "MossFormerGAN_SE_16K" / MOSSFORMERGAN_FILE
+    if target.exists():
+        return target
+    target.parent.mkdir(parents=True, exist_ok=True)
+    downloaded = hf_hub_download(MOSSFORMERGAN_REPO, MOSSFORMERGAN_FILE)
+    shutil.copy2(downloaded, target)
+    return target
 
 
 def is_runnable(executable: str | Path) -> bool:
@@ -313,7 +224,11 @@ def ensure_ffmpeg_runtime() -> Path:
 
 
 def initialize_app(include_denoise: bool = False) -> AppPaths:
-    """Prepare user config and officially downloadable runtime assets."""
+    """Prepare user config and officially downloadable runtime assets.
+
+    include_denoise は、GPU・MPS があるときだけ意味がある（MossFormerGAN の重みを先に落としておく）。
+    CPU のノイズ除去（afftdn2）は ffmpeg だけで動くので、何も要らない。
+    """
     paths = get_app_paths()
     _ensure_directories(paths)
     _ensure_config_file(paths)
@@ -321,8 +236,8 @@ def initialize_app(include_denoise: bool = False) -> AppPaths:
     _ensure_phoneme_model(paths)
     ensure_ffmpeg_runtime()
 
-    if include_denoise:
-        ensure_denoise_runtime()
+    if include_denoise and paths.device != "cpu":
+        ensure_mossformergan_weights()
 
     return paths
 

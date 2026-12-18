@@ -61,7 +61,7 @@ def build_corpus(
 
     input_path は 1 つのファイル、または話者ごとのファイルのリスト。recording_mode は録り方
     （tranosuke.recording.RECORDING_MODES）。1 人 1 マイクなら、回り込みを取り除き（remove_bleed）、
-    話者ごとに書き起こして、話者ごとの音声でアラインメントする。ノイズ低減は回り込みの除去のあとに行う。
+    話者ごとに書き起こして、話者ごとの音声でアラインメントする。ノイズ除去は回り込みの除去のあとに行う。
     export_formats は書き出す形式（tranosuke.export.EXPORT_FORMATS のキー。None ならすべて）。
     keep_csv=False のときは、書き出しのあとで CSV を出力フォルダの中の隠しフォルダ（.tranosuke/）に移す。
     """
@@ -74,6 +74,7 @@ def build_corpus(
         output_dir=output_dir,
         remove_bleed=remove_bleed,
         denoise=use_denoise,
+        denoise_device=device or "auto",
         normalize_volume=normalize_volume,
         progress_callback=prepare_progress,
     )
@@ -127,6 +128,21 @@ def build_corpus(
         mora2ipu_csv=csv_dir / Path(alignment_result["mora2ipu_csv"]).name,
         exported=exported,
     )
+
+
+def restore_csv(target_dir: Path) -> bool:
+    """隠しフォルダ（.tranosuke/）に移した CSV を出力フォルダに戻す。戻したら True。
+
+    書き起こしを直すときは、IPU.csv と解析結果が出力フォルダの直下に揃っている必要がある。
+    """
+    hidden = target_dir / HIDDEN_CSV_DIR
+    if not hidden.is_dir():
+        return False
+    moved = False
+    for path in sorted(hidden.glob("*.csv")):
+        path.replace(target_dir / path.name)
+        moved = True
+    return moved
 
 
 def _hide_csv(target_dir: Path, exclude: set[Path]) -> Path:

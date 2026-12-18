@@ -3,16 +3,22 @@
 <img src="asset/tranosuke.png" alt="とらのすけ" width="200">
 
 研究用の日本語音声コーパス作成アプリです。  
-メディア変換、ノイズ低減、話者分離つきIPU書き起こし、形態素解析、音素・単語アラインメント、コーパス一括作成を、GUI とコマンドラインの両方から扱えます。
+メディア変換、回り込み除去、ノイズ除去、話者分離つきIPU書き起こし、形態素解析、音素・単語アラインメント、コーパス一括作成を、
+手元で動くブラウザの画面とコマンドラインの両方から扱えます。
 
 ## はじめる
 
-- Windows は `install.bat` で導入し、`start.bat` で起動します。
-- macOS / Linux は `./install.sh` で導入し、`./start.sh` で起動します。
+```bash
+pip install .            # 窓で使うなら pip install ".[desktop]"
+tranosuke app            # ブラウザで画面を開く（http://127.0.0.1:8770）
+tranosuke-app            # 窓（デスクトップアプリ）で開く
+python app.py            # 取ってきたソースのまま動かすとき
+```
 
-GUI の「コーパス作成」で録音を選ぶと、書き起こし、形態素解析、音素・単語アラインメントをまとめて実行できます。
+GPU で使うときは、PyTorch を環境に合った版で入れてください（例: `pip install torch==2.9.0 torchaudio==2.9.0 --index-url https://download.pytorch.org/whl/cu126`）。
 
-<img src="asset/gui_corpus.png" alt="GUI のコーパス作成タブ" width="700">
+画面で録音を並べて「処理を始める」を押すと、書き起こし、形態素解析、音素・単語アラインメント、書き出しまでまとめて実行します。
+回り込み除去だけ・ノイズ除去だけを選ぶこともできます。できあがった書き起こしは、同じ画面で音声を聞きながら直せます。
 
 ```mermaid
 flowchart LR
@@ -33,16 +39,17 @@ python -m tranosuke corpus sample/sample.wav --output-dir output
 ## 説明書
 
 - [インストールと初回セットアップ](docs/install.md)
-- [GUI、話者別マイク、書き起こしの修正、キュー](docs/gui.md)
+- [画面の使い方、話者別マイク、書き起こしの修正、キュー](docs/gui.md)
 - [コマンドラインの例](docs/cli.md)
 - [Python API](docs/api.md)
 - [出力ファイル、CSV の列、基礎統計量](docs/output.md)
 - [固有名詞の候補を確認し、文字と音声を伏せる](docs/anonymize.md)
+- [サンプル音声の中身と作り方](sample/README.md)
 
 ## 注意点
 
 - 長い音声や話者数が多い音声は時間がかかります
-- ノイズ低減はDeepFilterNetの公式バイナリに依存します
+- ノイズ除去は GPU・MPS があれば MossFormerGAN（上限 12dB）、CPU だけなら ffmpeg の afftdn2 を使います。書き起こしは良くならないので、既定ではかけません
 - GPUを指定しても環境上使えない場合はCPUへフォールバックすることがあります
 - 精度は音質、雑音、重なり発話に大きく左右されます
 - Whisper は無音や雑音から「ご視聴ありがとうございました」などの定型文や、同じ語の繰り返しを出力することがあります。とらのすけではこれを判定・除外しません
@@ -60,12 +67,12 @@ python -m tranosuke corpus sample/sample.wav --output-dir output
 - [pydomino](https://github.com/DwangoMediaVillage/pydomino): 音素アラインメント
 - [MeCab](https://taku910.github.io/mecab/) / [mecab-python3](https://github.com/SamuraiT/mecab-python3): 形態素解析
 - [UniDic-CSJ](https://clrd.ninjal.ac.jp/unidic/): 日本語形態素解析辞書
-- [DeepFilterNet](https://github.com/Rikorose/DeepFilterNet): ノイズ低減
-- [MaAI](https://github.com/MaAI-Kyoto/MaAI): 回り込みの除去（コードを取り込んでいます。[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）
-- [FFmpeg](https://ffmpeg.org/): メディア変換
+- [ClearerVoice-Studio](https://github.com/modelscope/ClearerVoice-Studio) / [MossFormerGAN_SE_16K](https://huggingface.co/alibabasglab/MossFormerGAN_SE_16K): ノイズ除去（コードを取り込んでいます。[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）
+- [MaAI](https://github.com/MaAI-Kyoto/MaAI): 回り込み除去（コードを取り込んでいます。[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）
+- [Irodori-TTS](https://github.com/Aratako/Irodori-TTS): サンプル音声の合成（[sample/README.md](sample/README.md)）
+- [FFmpeg](https://ffmpeg.org/): メディア変換と、CPU でのノイズ除去（afftdn2）
 - [PyTorch](https://pytorch.org/) / [torchaudio](https://pytorch.org/audio/stable/index.html): 音声処理とGPU実行基盤
 - [librosa](https://librosa.org/), [soundfile](https://python-soundfile.readthedocs.io/), [NumPy](https://numpy.org/), [pandas](https://pandas.pydata.org/): 音声・表形式データ処理
-- [Streamlit](https://streamlit.io/): GUI
 
 これらの開発・公開に関わるすべての方々に感謝します。
 

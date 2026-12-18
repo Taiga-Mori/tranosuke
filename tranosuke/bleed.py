@@ -19,13 +19,13 @@ def _to_int16(audio: np.ndarray) -> np.ndarray:
 def remove_bleed(
     channel_wavs: list[str | Path],
     output_dir: str | Path | None = None,
-    suffix: str = "_clean",
+    prefix: str = "debleed_",
     progress_callback: Callable[[float, str], None] | None = None,
     **params,
 ) -> list[Path]:
-    """同時に録った話者ごとの wav（2 本以上）から回り込みを取り除き、<元の名前><suffix>.wav（16 kHz）に書く。
+    """同時に録った話者ごとの wav（2 本以上）から回り込みを取り除き、<prefix><元の名前>.wav（16 kHz）に書く。
 
-    params は MaAI の bleed の設定（DEFAULTS）を上書きする。処理の記録は <最初の名前>_bleed_log.json に残す。
+    params は MaAI の bleed の設定（DEFAULTS）を上書きする。処理の記録は <prefix><最初の名前>.json に残す。
     """
     paths = [Path(path).expanduser().resolve() for path in channel_wavs]
     if len(paths) < 2:
@@ -47,11 +47,11 @@ def remove_bleed(
 
     cleaned = []
     for path, output in zip(paths, outputs):
-        out_path = target_dir / f"{path.stem}{suffix}.wav"
+        out_path = target_dir / f"{prefix}{path.stem}.wav"
         sf.write(str(out_path), _to_int16(output), BLEED_SAMPLE_RATE, subtype="PCM_16")
         cleaned.append(out_path)
     log.update(inputs=[str(path) for path in paths], input_sr=sample_rate)
-    with open(target_dir / f"{paths[0].stem}_bleed_log.json", "w", encoding="utf-8") as file:
+    with open(target_dir / f"{prefix}{paths[0].stem}.json", "w", encoding="utf-8") as file:
         json.dump(log, file, indent=1, ensure_ascii=False, default=float)
     if progress_callback:
         progress_callback(1.0, "回り込みを取り除きました")

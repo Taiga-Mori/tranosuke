@@ -9,38 +9,36 @@
 
 ## インストール
 
-### かんたんな入れ方（おすすめ）
-
-このリポジトリを取得したフォルダで、次を実行します。
+このリポジトリを取得したフォルダで、次を実行します（PANDA・CAMO・EAGLE と同じ入れ方です）。
 
 ```bash
-./install.sh      # Linux / Mac（Windows は install.bat をダブルクリック）
-./start.sh        # 起動（Windows は start.bat）
-./update.sh       # 更新（Windows は update.bat）
+pip install .                 # 画面とコマンドラインが使えるようになる
+pip install ".[desktop]"      # 窓（デスクトップアプリ）でも使うとき
 ```
 
-- Python の環境を作る道具 [uv](https://docs.astral.sh/uv/) がなければ、自動で入れます。Python 3.10 も uv が用意するので、別に入れる必要はありません。
-- PyTorch は、NVIDIA の GPU とドライバの版を見て、CUDA 12.8 版・12.6 版・CPU 版から選びます（Mac は通常版で、Apple GPU も使えます）。`./install.sh cpu` のように指定もできます。選んだ種類は `.torch-variant` に残り、`update.sh` でも同じものを使います。
+入れると、次の 2 つのコマンドが使えます。
+
+| コマンド | すること |
+|---|---|
+| `tranosuke` | コマンドライン（`tranosuke app` で画面をブラウザに開く） |
+| `tranosuke-app` | 窓（デスクトップアプリ）で開く。`.[desktop]` を入れたときだけ |
+
+取ってきたソースのまま動かすなら `python app.py` でも開きます。
+
 - 音素アラインメントの `pydomino` はソースからビルドするので、`cmake` と C++ コンパイラが必要です（Ubuntu: `sudo apt install build-essential cmake`、Mac: `xcode-select --install` と `brew install cmake`、Windows: Visual Studio Build Tools の「C++ によるデスクトップ開発」と CMake）。うまくいかないときは、下の「pydomino のビルド」を見てください。
-- 以前の方法（venv + pip）で入れた環境があれば、`start.sh` / `start.bat` はそちらも使えます。
+- 新しい GCC では pydomino のビルドに `#include <cstdint>` が足りず失敗します。そのときは `CXXFLAGS="-include cstdint" pip install .` のようにして入れてください。
 
-### pip で入れる場合
-
-```bash
-pip install -r requirements.txt
-pip install git+https://github.com/DwangoMediaVillage/pydomino
-```
-
-#### GPU（CUDA）を使う場合
+### GPU（CUDA）を使う場合
 
 先に CUDA 版の `torch` / `torchaudio` だけを PyTorch のインデックスから入れ、残りは PyPI から入れます。  
-`cu128` の部分は、サーバーの NVIDIA ドライバに合わせて `cu126` などに変えてください。
+`cu128` の部分は、計算機の NVIDIA ドライバに合わせて `cu126` などに変えてください。
 
 ```bash
 pip install torch==2.9.0 torchaudio==2.9.0 --index-url https://download.pytorch.org/whl/cu128
-pip install -r requirements.txt
-pip install git+https://github.com/DwangoMediaVillage/pydomino
+pip install .
 ```
+
+Apple Silicon の Mac では、そのまま `pip install .` で入れれば Apple GPU（MPS）が使えます。
 
 `torchcodec` は PyPI の CPU 版を使います。CUDA 版（`+cuXXX` 付き）を入れると NVIDIA NPP ライブラリが見つからず、起動時にエラーになります。  
 `torchcodec` は音声の読み込みにしか使わないため、CPU 版でも話者分離や書き起こしは GPU で動きます。
@@ -91,14 +89,13 @@ CXXFLAGS="-include cstdint" pip install git+https://github.com/DwangoMediaVillag
 
 ##### ONNX Runtime の配布先に接続できないとき
 
-Linux x86-64 では、展開済みの公式 ONNX Runtime 1.16.3 を使って `uv build` で wheel を作れます。以下では、`PARENT/_deps/onnxruntime-src/` に配布物の `include/` と `lib/` があり、`PYDOMINO_SRC` にサブモジュールまで取得した pydomino のソースがあるとします。
+Linux x86-64 では、展開済みの公式 ONNX Runtime 1.16.3 を使って wheel を作れます。以下では、`PARENT/_deps/onnxruntime-src/` に配布物の `include/` と `lib/` があり、`PYDOMINO_SRC` にサブモジュールまで取得した pydomino のソースがあるとします。
 
 ```bash
 env -u DEBUG CXXFLAGS="-include cstdint" \
     CMAKE_ARGS="-DFETCHCONTENT_BASE_DIR=$PARENT/_deps -DFETCHCONTENT_FULLY_DISCONNECTED=ON" \
-    uv build --wheel --python 3.10 --out-dir "$PARENT/wheels" "$PYDOMINO_SRC"
-uv sync --extra cpu --no-install-package pydomino
-uv pip install --python .venv/bin/python "$PARENT"/wheels/pydomino-*.whl
+    pip wheel --no-deps --wheel-dir "$PARENT/wheels" "$PYDOMINO_SRC"
+pip install "$PARENT"/wheels/pydomino-*.whl
 ```
 
 `DEBUG=release` が環境にあると、pydomino はこれを整数に変換するところで止まります。上のコマンドはビルド中だけその変数を外します。
@@ -113,8 +110,9 @@ uv pip install --python .venv/bin/python "$PARENT"/wheels/pydomino-*.whl
 
 - UniDic-CSJ 辞書
 - `phoneme_transition_model.onnx`
-- OS・CPUに合った `ffmpeg` の静的ビルド（macOS / Linux は [martin-riedl.de](https://ffmpeg.martin-riedl.de/)、Windows は [gyan.dev](https://www.gyan.dev/ffmpeg/builds/)）
-- ノイズ低減実行時のみ、DeepFilterNet の公式バイナリ
+- OS・CPUに合った `ffmpeg` **9.1** の静的ビルド（macOS / Linux は [martin-riedl.de](https://ffmpeg.martin-riedl.de/)、Windows は [gyan.dev](https://www.gyan.dev/ffmpeg/builds/)）。
+  版を固定しているのは、版によって `afftdn`（CPU のノイズ除去）の効き方と遅れが変わるためです
+- GPU・MPS でノイズ除去を使うときだけ、MossFormerGAN の重み（`alibabasglab/MossFormerGAN_SE_16K`、Apache-2.0、38MB）
 
 `ffmpeg` は自分でインストールする必要はありません。ダウンロードに失敗した場合だけ、システムの `ffmpeg` があればそれを使います。
 

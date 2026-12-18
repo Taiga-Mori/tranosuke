@@ -178,7 +178,7 @@ def analyze_ipus(df_ipu: pd.DataFrame) -> pd.DataFrame:
 
     rows = []
     for _, ipu_row in df_ipu.iterrows():
-        if not pd.notna(ipu_row["IPU"]):
+        if not pd.notna(ipu_row["IPU"]) or not str(ipu_row["IPU"]).strip():
             continue
         morphemes = _parse_morphemes(ipu_row["IPU"], tagger)
         rows.extend(

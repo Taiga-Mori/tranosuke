@@ -21,20 +21,12 @@ RUN update-alternatives --install /usr/bin/python python /usr/bin/python3.10 1
 # 作業ディレクトリ
 WORKDIR /tranosuke
 
-# requirements.txt をコピー
+
 # ビルドはリポジトリのルートで実行する: docker build -f docker/Dockerfile -t tranosuke .
-COPY requirements.txt .
-
-# Pythonライブラリをインストール
-RUN pip --default-timeout=10000 install --no-cache-dir -r requirements.txt
-RUN pip --default-timeout=10000 install git+https://github.com/DwangoMediaVillage/pydomino
-
-# アプリ本体をコピー
+# アプリ本体をコピーして、そのまま入れる（依存は pyproject.toml に書いてある）
 COPY . .
+RUN pip --default-timeout=10000 install --no-cache-dir .
 
-# Streamlit 設定（外部アクセスを許可）
-ENV STREAMLIT_SERVER_PORT=8501
-ENV STREAMLIT_SERVER_ADDRESS=0.0.0.0
-
-# Streamlit GUI を起動
-CMD ["python", "app.py"]
+# 画面は 8770 番で開く。コンテナの外から見るため 0.0.0.0 で待ち受ける
+EXPOSE 8770
+CMD ["python", "app.py", "--host", "0.0.0.0", "--no-browser"]

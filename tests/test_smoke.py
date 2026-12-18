@@ -18,7 +18,8 @@ from tranosuke.media import convert_media_to_wavs
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SAMPLE_WAV = REPO_ROOT / "sample" / "sample.wav"
-SAMPLE_MP4 = REPO_ROOT / "sample" / "sample_mp4.mp4"
+SAMPLE_3CH_WAV = REPO_ROOT / "sample" / "sample_3ch.wav"
+SAMPLE_MP4 = REPO_ROOT / "sample" / "sample_video.mp4"
 
 
 def test_base_dir_does_not_depend_on_cwd(tmp_path, monkeypatch):
@@ -26,13 +27,17 @@ def test_base_dir_does_not_depend_on_cwd(tmp_path, monkeypatch):
     assert get_app_paths().base_dir == REPO_ROOT
 
 
-def test_convert_stereo_wav(tmp_path):
-    result = convert_media_to_wavs(SAMPLE_WAV, output_dir=tmp_path)
+def test_convert_multichannel_wav(tmp_path):
+    result = convert_media_to_wavs(SAMPLE_3CH_WAV, output_dir=tmp_path)
 
     mono_info = sf.info(str(result.mixed_mono_wav))
     assert mono_info.channels == 1
     assert mono_info.samplerate == 16000
-    assert [path.name for path in result.channel_wavs] == ["sample_ch1.wav", "sample_ch2.wav"]
+    assert [path.name for path in result.channel_wavs] == [
+        "sample_3ch_ch1.wav",
+        "sample_3ch_ch2.wav",
+        "sample_3ch_ch3.wav",
+    ]
     for channel_wav in result.channel_wavs:
         assert sf.info(str(channel_wav)).channels == 1
 
@@ -283,12 +288,12 @@ def test_remove_bleed(tmp_path):
         sf.write(path, (0.3 * mic / np.abs(mic).max()).astype("float32"), 16000)
         paths.append(path)
     cleaned = remove_bleed(paths)
-    assert [path.name for path in cleaned] == ["mic1_clean.wav", "mic2_clean.wav"]
+    assert [path.name for path in cleaned] == ["debleed_mic1.wav", "debleed_mic2.wav"]
     for path in cleaned:
         info = sf.info(path)
         assert info.samplerate == BLEED_SAMPLE_RATE and info.channels == 1
         assert abs(info.duration - 8.0) < 0.1
-    assert (tmp_path / "mic1_bleed_log.json").exists()
+    assert (tmp_path / "debleed_mic1.json").exists()
 
 
 def test_mora_alignment():
@@ -365,6 +370,44 @@ def test_export_annotations(tmp_path):
     assert body[1].endswith("B: [うん")
     assert body[2].strip() == "(0.5)"
     assert body[3].endswith("A: そう")
+
+
+def test_overlapping_speech_is_kept_as_intervals():
+    """別話者とは区間が重なってよく、すっぽり入るものだけ書き起こさない。"""
+    from pyannote.core import Annotation, Segment
+
+    from tranosuke.transcription import (
+        _merge_speech_chunks,
+        is_covered_by_another_speaker,
+        merge_consecutive_turns,
+    )
+
+    # 話者 A の 2 つの区間の間に、重なった話者 B のあいづちが入っている
+    annotation = Annotation()
+    annotation[Segment(0.0, 10.0)] = "SPEAKER_00"
+    annotation[Segment(4.0, 6.0)] = "SPEAKER_01"
+    annotation[Segment(10.2, 12.0)] = "SPEAKER_00"
+    merged = merge_consecutive_turns(annotation, max_gap_s=0.5)
+    assert [(turn.start, turn.end, speaker) for turn, speaker in merged] == [
+        (0.0, 12.0, "SPEAKER_00"),
+        (4.0, 6.0, "SPEAKER_01"),
+    ]
+
+    chunks = _merge_speech_chunks(
+        [
+            {"speaker": "A", "start": 0.0, "end": 10.0},
+            {"speaker": "B", "start": 4.0, "end": 6.0},
+            {"speaker": "A", "start": 10.2, "end": 12.0},
+        ],
+        max_gap_s=0.5,
+    )
+    assert [(c["speaker"], c["start"], c["end"]) for c in chunks] == [("A", 0.0, 12.0), ("B", 4.0, 6.0)]
+
+    # ど真ん中のあいづちは相手の発話に入っている。頭や末尾が少し重なるだけなら入っていない
+    assert is_covered_by_another_speaker(chunks[1], chunks)
+    assert not is_covered_by_another_speaker(chunks[0], chunks)
+    tail = [{"speaker": "A", "start": 0.0, "end": 10.0}, {"speaker": "B", "start": 9.5, "end": 12.0}]
+    assert not is_covered_by_another_speaker(tail[1], tail)
 
 
 def _use_queue_dir(monkeypatch, tmp_path):
@@ -512,16 +555,16 @@ def test_edit_and_save_ipus(tmp_path):
     ).to_csv(tmp_path / "IPU.csv", index=False, encoding="utf-8_sig")
 
     df = load_ipus(tmp_path)
-    # 直す: 話者 B の時刻と書き起こし、行を足す、空になる行
+    # 直す: 話者 B の時刻と書き起こし、行を足す、中身が空になる行（埋もれた区間の印として残る）
     df.loc[1, ["startTime", "IPU"]] = [2.25, "3時に"]
     df = pd.concat([df, pd.DataFrame([{"filename": "", "speaker": "C", "startTime": 10.0, "endTime": 11.0, "IPU": "うん"},
                                       {"filename": "", "speaker": "A", "startTime": 5.0, "endTime": 6.0, "IPU": "、"}])])
     ipu_path, backup = save_ipus(tmp_path, df)
     assert backup is not None and backup.exists() and "IPU.csv." in backup.name
     saved = pd.read_csv(ipu_path, encoding="utf-8_sig")
-    assert saved["IPU"].tolist() == ["こんにちは", "三時に", "うん"]  # 正規化し、空になった行は除く
-    assert saved["IPUID"].tolist() == ["001000A", "002250B", "010000C"]
-    assert saved["tier"].tolist() == ["IPU_A", "IPU_B", "IPU_C"]
+    assert saved["IPU"].fillna("").tolist() == ["こんにちは", "三時に", "", "うん"]  # 正規化し、空の行は残す
+    assert saved["IPUID"].tolist() == ["001000A", "002250B", "005000A", "010000C"]
+    assert saved["tier"].tolist() == ["IPU_A", "IPU_B", "IPU_A", "IPU_C"]
     assert set(saved["filename"]) == {"talk_mono"}
 
     bad = load_ipus(tmp_path)
@@ -588,15 +631,16 @@ def test_luu_cli_reads_alignment_word_mapping(tmp_path):
     assert pd.read_csv(tmp_path / "word2luu.csv")["IPUID"].tolist() == ["000100A"]
 
 
-def test_gui_shows_corpus_statistics(tmp_path, monkeypatch):
-    from tranosuke import gui
+def test_stats_tables_for_the_app(tmp_path):
+    """画面に出す基礎統計量の表が、見出しを日本語にして返ること。"""
+    from tranosuke.web.server import read_stats
 
-    pd.DataFrame({"n_ipus": [2]}).to_csv(tmp_path / "stats_summary.csv", index=False)
-    tables = []
-    monkeypatch.setattr(gui.st, "write", lambda title: None)
-    monkeypatch.setattr(gui.st, "dataframe", lambda table, **kwargs: tables.append(table))
-    gui._show_stats(tmp_path)
-    assert len(tables) == 1 and tables[0].iat[0, 0] == 2
+    pd.DataFrame({"n_ipus": [2]}).to_csv(tmp_path / "stats_summary.csv", index=False, encoding="utf-8_sig")
+    tables = read_stats(tmp_path)
+    assert len(tables) == 1
+    assert tables[0]["title"] == "会話全体"
+    assert tables[0]["columns"] == ["IPU の数"]
+    assert tables[0]["rows"] == [[2]]
 
 
 def test_diarizen_base_model_specifications():

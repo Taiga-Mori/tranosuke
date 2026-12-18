@@ -45,9 +45,15 @@ export const ICONS = {
   single: '<rect x="1.6" y="2" width="5.6" height="12" rx="1.6"/><rect x="8.8" y="2" width="5.6" height="12" rx="1.6"/>',
   pick: '<rect x="1.6" y="2.4" width="12.8" height="11.2" rx="1.6"/><path d="M1.6 5.4h12.8M3.6 4h.1M5.4 4h.1"/>',
   textPath: '<path d="M2.4 4h11.2M2.4 8h7M2.4 12h4.6M12.2 8.6v5M9.7 11.1h5"/>',
+  noise: '<path d="M1.6 8h1.2l.9-3.4.9 6.2.9-5 .9 3.4.6-1.8h1.1"/><path d="M9.4 8h5"/><path d="M12.6 5.6 14.8 8l-2.2 2.4"/>',
+  corpus: '<rect x="1.6" y="2.4" width="12.8" height="11.2" rx="1.4"/><path d="M1.6 6h12.8M6 6v7.6M10 6v7.6"/>',
   transcribe: '<path d="M2 3.4a1.4 1.4 0 0 1 1.4-1.4h9.2A1.4 1.4 0 0 1 14 3.4v6.2a1.4 1.4 0 0 1-1.4 1.4H7l-3.4 3v-3h-.2A1.4 1.4 0 0 1 2 9.6z"/><path d="M4.8 5.2h6.4M4.8 7.8h4"/>',
   hourglass: '<path d="M4 1.8h8M4 14.2h8M4.8 1.8c0 3.4 6.4 3.4 6.4 6.2S4.8 10.8 4.8 14.2M11.2 1.8c0 3.4-6.4 3.4-6.4 6.2s6.4 2.8 6.4 6.2"/>',
   help: '<circle cx="8" cy="8" r="6.2"/><path d="M6.2 6.2a1.9 1.9 0 1 1 2.6 1.8c-.5.2-.8.6-.8 1.2v.6M8 11.6h.01"/>',
+  edit: '<path d="M2.6 13.4 3.4 10.2 10.6 3a1.8 1.8 0 0 1 2.5 2.5l-7.2 7.2z"/><path d="M9.4 4.2 11.8 6.6"/>',
+  save: '<path d="M2.4 3.6a1.2 1.2 0 0 1 1.2-1.2h7L13.6 5v7.4a1.2 1.2 0 0 1-1.2 1.2H3.6a1.2 1.2 0 0 1-1.2-1.2z"/><path d="M5.4 2.4v3.8h4.8V2.4M5.4 13.6V9.8h5.2v3.8"/>',
+  stats: '<path d="M2 13.8h12"/><rect x="3" y="7" width="2.6" height="4.8"/><rect x="6.7" y="3.6" width="2.6" height="8.2"/><rect x="10.4" y="8.6" width="2.6" height="3.2"/>',
+  sound: '<path d="M2 6.2h2.4L7.6 3.4v9.2L4.4 9.8H2z"/><path d="M10.2 6a3 3 0 0 1 0 4M12.4 4.2a6 6 0 0 1 0 7.6"/>',
 };
 
 export function icon(name, size = 18) {

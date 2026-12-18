@@ -1,9 +1,14 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "tranosuke"
-version = "0.1.0"
-description = "研究用の日本語音声コーパス作成アプリ"
+dynamic = ["version"]
+description = "とらのすけ: 会話の録音から日本語の音声コーパスを作る、手元で動くブラウザの作業台"
 readme = "README.md"
-license = { file = "LICENSE.md" }
+license = "LicenseRef-PolyForm-Noncommercial-1.0.0"
+license-files = ["LICENSE.md"]
 requires-python = ">=3.10,<3.11"
 dependencies = [
     "faster-whisper==1.2.0",
@@ -17,20 +22,36 @@ dependencies = [
     "requests==2.32.5",
     "scipy",
     "soundfile==0.13.1",
-    "streamlit==1.50.0",
+    # DiariZen の config.toml を読むのに要る（Python 3.10 には tomllib が無い）
+    "toml==0.10.2",
+    "torch==2.9.0",
+    "torchaudio==2.9.0",
+    # ノイズ除去の MossFormerGAN に要る（ClearerVoice-Studio から取り込んだモデルの依存）
+    "einops>=0.8",
+    "rotary-embedding-torch>=0.8",
     # torchcodec は PyPI の CPU 版を使う（CUDA 版は NVIDIA NPP が見つからず起動時にエラーになる。README 参照）
     "torchcodec==0.8.0",
     # librosa 0.10.1 が pkg_resources を使うため、setuptools は 81 未満にする
     "setuptools<81",
-    "pydomino",
+    "pydomino @ git+https://github.com/DwangoMediaVillage/pydomino",
+]
+keywords = ["speech", "corpus", "annotation", "ELAN", "Japanese", "conversation"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Topic :: Scientific/Engineering :: Information Analysis",
 ]
 
-[project.optional-dependencies]
-# PyTorch の種類。どれか 1 つを選ぶ（install.sh / install.bat が GPU の有無を見て選ぶ）
-cpu = ["torch==2.9.0", "torchaudio==2.9.0"]
-cu126 = ["torch==2.9.0", "torchaudio==2.9.0"]
-cu128 = ["torch==2.9.0", "torchaudio==2.9.0"]
+[project.urls]
+Repository = "https://github.com/Taiga-Mori/tranosuke"
 
+[dependency-groups]
+# テスト用（配布物には入らない。uv sync で入る）
+dev = ["pytest>=8"]
+
+[project.optional-dependencies]
 # デスクトップアプリ（tranosuke-app）に使う窓
 desktop = ["pywebview>=5"]
 
@@ -40,45 +61,14 @@ tranosuke = "tranosuke.cli:main"
 [project.gui-scripts]
 tranosuke-app = "tranosuke.web.desktop:main"
 
-[build-system]
-requires = ["setuptools>=64,<81"]
-build-backend = "setuptools.build_meta"
+[tool.setuptools]
+py-modules = ["app"]
 
 [tool.setuptools.packages.find]
 include = ["tranosuke*"]
 
+[tool.setuptools.dynamic]
+version = {attr = "tranosuke.__version__"}
+
 [tool.setuptools.package-data]
 "tranosuke.web" = ["static/*"]
-
-[tool.uv]
-conflicts = [[{ extra = "cpu" }, { extra = "cu126" }, { extra = "cu128" }]]
-# 新しい GCC では pydomino のソースに #include <cstdint> が足りずビルドに失敗するため、読み込ませておく
-extra-build-variables = { pydomino = { CXXFLAGS = "-include cstdint" } }
-
-[tool.uv.sources]
-pydomino = { git = "https://github.com/DwangoMediaVillage/pydomino" }
-torch = [
-    { index = "pytorch-cpu", extra = "cpu", marker = "sys_platform != 'darwin'" },
-    { index = "pytorch-cu126", extra = "cu126" },
-    { index = "pytorch-cu128", extra = "cu128" },
-]
-torchaudio = [
-    { index = "pytorch-cpu", extra = "cpu", marker = "sys_platform != 'darwin'" },
-    { index = "pytorch-cu126", extra = "cu126" },
-    { index = "pytorch-cu128", extra = "cu128" },
-]
-
-[[tool.uv.index]]
-name = "pytorch-cpu"
-url = "https://download.pytorch.org/whl/cpu"
-explicit = true
-
-[[tool.uv.index]]
-name = "pytorch-cu126"
-url = "https://download.pytorch.org/whl/cu126"
-explicit = true
-
-[[tool.uv.index]]
-name = "pytorch-cu128"
-url = "https://download.pytorch.org/whl/cu128"
-explicit = true

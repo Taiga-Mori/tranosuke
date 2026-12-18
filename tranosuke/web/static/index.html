@@ -13,6 +13,7 @@
   <img class="mark" src="/tranosuke-icon.png" alt=""><h1>とらのすけ</h1>
   <button id="run" class="primary" data-icon="play" data-label="処理を始める" data-hint="並べた録音を、上から順にキューに入れて処理します" disabled></button>
   <span class="spacer"></span>
+  <button id="review" data-icon="edit" data-label="書き起こしを直す" data-hint="できあがった IPU.csv を表で確かめて直し、解析と書き出しをやり直します"></button>
   <button id="help" class="help-button" data-icon="help" data-label="使い方"></button>
   <button id="shutdown" class="shutdown" data-icon="power" data-label="終了" data-hint="とらのすけを終了します"></button>
 </header>
@@ -49,6 +50,14 @@
       <div class="section-head"><h2 id="setTitle" class="panel-title"><span class="title-icon" data-icon="sliders" data-label="設定"></span></h2></div>
       <div class="settings">
         <div class="setting">
+          <span class="field-icon" data-icon="sliders" data-label="する処理"></span>
+          <div class="segmented" id="taskButtons" role="radiogroup" aria-label="する処理">
+            <button data-task="corpus" data-icon="corpus" data-label="コーパス作成" data-hint="書き起こしから形態素解析・アラインメント・書き出しまで、ひと通り行います" aria-pressed="true"></button>
+            <button data-task="bleed" data-icon="bleed" data-label="回り込み除去だけ" data-hint="1 人 1 マイクの録音から、ほかの人の声が自分のマイクに入ったのを取り除いた wav を作ります" aria-pressed="false"></button>
+            <button data-task="denoise" data-icon="noise" data-label="ノイズ除去だけ" data-hint="空調の音・サーという音・電源のハムなど、ずっと鳴っている音を小さくした wav を作ります" aria-pressed="false"></button>
+          </div>
+        </div>
+        <div class="setting" data-for="corpus bleed">
           <span class="field-icon" data-icon="mic" data-label="録り方"></span>
           <div class="segmented" id="modeButtons" role="radiogroup" aria-label="録り方">
             <button data-mode="auto" data-icon="wand" data-label="自動で判定" data-hint="1 つのファイルなら、チャンネルの中身から録り方を判定します。複数のファイルは話者ごとのファイルとして扱います" aria-pressed="true"></button>
@@ -56,20 +65,29 @@
             <button data-mode="channels" data-icon="channels" data-label="チャンネルごとに 1 人" data-hint="1 つのファイルの各チャンネルが 1 人ずつのマイク" aria-pressed="false"></button>
           </div>
           <button id="bleed" class="toggle" data-icon="bleed" data-label="回り込みを取り除く" data-hint="1 人 1 マイクのとき、ほかの人の声が自分のマイクに入ったのを取り除きます（勧めます）" aria-pressed="true"></button>
+          <button id="denoise" class="toggle" data-for="corpus" data-icon="noise" data-label="ノイズも取り除く" data-hint="回り込みを取り除いたあとに、ずっと鳴っている音を小さくします。書き起こしは良くならないので、既定では行いません" aria-pressed="false"></button>
         </div>
-        <div class="setting">
+        <div class="setting" data-for="corpus">
           <span class="field-icon" data-icon="transcribe" data-label="書き起こしのモデル"></span>
           <select id="model" aria-label="書き起こしのモデル"></select>
         </div>
-        <div class="setting">
+        <div class="setting" data-for="corpus">
           <span class="field-icon" data-icon="people" data-label="話者の人数"></span>
           <input id="speakers" type="number" min="0" max="20" step="1" value="0" aria-label="話者の人数" title="話者の人数（0 は自動。わかっていれば入れると話者分離が正しくなりやすい）">
           <button id="contextButton" data-icon="note" data-label="文脈" data-hint="話題や人名・専門用語を書いておくと、書き起こしの手がかりになります"></button>
         </div>
-        <div class="setting">
+        <div class="setting" data-for="corpus">
           <span class="field-icon" data-icon="download" data-label="書き出す形式"></span>
           <button class="toggle format" data-format="csv" data-icon="download" data-label="CSV" data-hint="IPU・形態素・単語・モーラ・音素の表" data-text="CSV" aria-pressed="true"></button>
           <button class="toggle format" data-format="eaf" data-icon="download" data-label="ELAN（EAF）" data-hint="音声へのリンクつき。ELAN で開くとすぐ再生できます" data-text="EAF" aria-pressed="true"></button>
+        </div>
+        <div class="setting" data-for="denoise">
+          <span class="field-icon" data-icon="noise" data-label="ノイズ除去のしかた"></span>
+          <div class="segmented" id="methodButtons" role="radiogroup" aria-label="ノイズ除去のしかた">
+            <button data-method="auto" data-icon="wand" data-label="自動で選ぶ" data-hint="GPU・MPS があれば MossFormerGAN、なければ afftdn2" aria-pressed="true"></button>
+            <button data-method="mossformergan" data-icon="analyze" data-label="MossFormerGAN（上限 12dB）" data-hint="学習したモデル。よく消えて声を崩さないが、GPU か MPS がないと実時間の 4 倍かかります" aria-pressed="false"></button>
+            <button data-method="afftdn2" data-icon="sliders" data-label="afftdn2（ffmpeg）" data-hint="ffmpeg のフィルタ。CPU でも速いが、定常でない雑音は取れません" aria-pressed="false"></button>
+          </div>
         </div>
         <div class="setting">
           <span class="field-icon" data-icon="output" data-label="出力先"></span>
@@ -116,6 +134,53 @@
     <button id="closeContext" data-icon="close" data-label="閉じる"></button>
   </div>
   <textarea id="context" rows="5" placeholder="例: 歯磨きについての雑談。フッ素、歯間ブラシ、山田先生"></textarea>
+</dialog>
+
+<!-- 書き起こしの修正（表で直し、音声で確かめ、解析と書き出しをやり直す） -->
+<dialog id="editor" class="editor" aria-labelledby="editorTitle">
+  <div class="section-head">
+    <h2 id="editorTitle" class="panel-title"><span class="title-icon" data-icon="edit" data-label="書き起こしを直す"></span><span id="editorCount" class="count"></span></h2>
+    <div class="actions">
+      <div class="segmented" id="orderButtons" role="radiogroup" aria-label="発話の並べ方">
+        <button data-order="time" data-icon="textPath" data-label="時刻の順" aria-pressed="true"></button>
+        <button data-order="confidence" data-icon="analyze" data-label="怪しい順" data-hint="生成トークン確率の低い発話から並べます" aria-pressed="false"></button>
+      </div>
+      <button id="editorAdd" data-icon="plus" data-label="発話を足す" data-hint="選んでいる発話のうしろに、空の行を足します"></button>
+      <button id="editorStats" data-icon="stats" data-label="基礎統計量" data-hint="話者ごと・会話全体の基礎統計量を見ます"></button>
+      <button id="editorExportButton" data-icon="download" data-label="書き出す" data-hint="いまの CSV から ELAN・Praat・会話分析の書式・基礎統計量を書き出します"></button>
+      <button id="editorSave" data-icon="save" data-label="保存する" data-hint="IPU.csv に保存します（元のファイルは日時つきの控えを残します）"></button>
+      <button id="editorRedo" class="primary" data-icon="retry" data-label="保存してやり直す" data-hint="保存したあと、直した発話の形態素解析・アラインメント・書き出しをキューでやり直します"></button>
+      <button id="closeEditor" data-icon="close" data-label="閉じる"></button>
+    </div>
+  </div>
+  <form id="editorForm" class="path-row">
+    <span class="field-icon" data-icon="folder" data-label="作業用フォルダ"></span>
+    <input id="editorDir" placeholder="IPU.csv のあるフォルダ（コーパス作成の出力先）" aria-label="作業用フォルダ" autocomplete="off">
+    <button type="button" id="editorPick" data-icon="folderOpen" data-label="フォルダを選ぶ"></button>
+    <button data-icon="check" data-label="読み込む"></button>
+  </form>
+  <div class="editor-body">
+    <div id="editorTable" class="editor-table" role="table" aria-label="書き起こし"></div>
+    <div id="editorDetail" class="editor-detail"></div>
+  </div>
+  <p id="editorStatus" role="status"></p>
+</dialog>
+
+<dialog id="statsDialog" class="stats-dialog" aria-labelledby="statsTitle">
+  <div class="section-head">
+    <h2 id="statsTitle" class="panel-title"><span class="title-icon" data-icon="stats" data-label="基礎統計量"></span></h2>
+    <button id="closeStats" data-icon="close" data-label="閉じる"></button>
+  </div>
+  <div id="statsBody"></div>
+</dialog>
+
+<dialog id="exportDialog" aria-labelledby="exportTitle">
+  <div class="section-head">
+    <h2 id="exportTitle" class="panel-title"><span class="title-icon" data-icon="download" data-label="書き出す"></span></h2>
+    <button id="closeExport" data-icon="close" data-label="閉じる"></button>
+  </div>
+  <div id="exportFormats" class="settings"></div>
+  <div class="section-head"><span></span><button id="exportRun" class="primary" data-icon="download" data-label="書き出す"></button></div>
 </dialog>
 
 <dialog id="helpDialog" class="help-dialog" aria-labelledby="helpTitle">

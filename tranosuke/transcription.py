@@ -288,9 +288,10 @@ def get_custom_asr_model(model_name: str) -> CustomAsrModel | None:
 
 
 def merge_consecutive_turns(speaker_diarization, max_gap_s: float = 0.0) -> list[tuple[Segment, str]]:
+    """同じ話者の続いた区間をつなぐ。別話者とは重なってよいので、話者ごとにつないでから時刻順に並べる。"""
     speaker_turns = sorted(
         list(speaker_diarization.itertracks(yield_label=True)),
-        key=lambda item: item[0].start,
+        key=lambda item: (item[2], item[0].start),
     )
     if not speaker_turns:
         return []
@@ -305,7 +306,7 @@ def merge_consecutive_turns(speaker_diarization, max_gap_s: float = 0.0) -> list
             merged_turns.append((prev_turn, prev_speaker))
             prev_turn, prev_speaker = turn, speaker
     merged_turns.append((prev_turn, prev_speaker))
-    return merged_turns
+    return sorted(merged_turns, key=lambda item: (float(item[0].start), float(item[0].end)))
 
 
 def _speaker_label_to_name(speaker_id: str) -> str:
@@ -504,7 +505,11 @@ def _merge_speech_chunks(
     speech_chunks: list[dict[str, float | str]],
     max_gap_s: float,
 ) -> list[dict[str, float | str]]:
-    sorted_chunks = sorted(speech_chunks, key=lambda item: (float(item["start"]), float(item["end"])))
+    """近い区間をつなぐ。別話者とは重なってよいので、話者ごとにつないでから時刻順に並べる。"""
+    sorted_chunks = sorted(
+        speech_chunks,
+        key=lambda item: (str(item["speaker"]), float(item["start"]), float(item["end"])),
+    )
     if not sorted_chunks:
         return []
 
@@ -516,7 +521,31 @@ def _merge_speech_chunks(
             previous["end"] = max(float(previous["end"]), float(chunk["end"]))
         else:
             merged.append(dict(chunk))
-    return merged
+    return sorted(merged, key=lambda item: (float(item["start"]), float(item["end"])))
+
+
+# 別話者の発話に入っていると見なす、はみ出しの許容（話者区間の境目は多少ぶれるため）
+COVERED_MARGIN_S = 0.05
+
+
+def is_covered_by_another_speaker(
+    chunk: dict[str, float | str],
+    speech_chunks: list[dict[str, float | str]],
+) -> bool:
+    """この区間が、別の話者のもっと長い区間にすっぽり入っているか。
+
+    入っていれば相手の声にかぶられていて文字を取り出せない。頭や末尾が少し重なるだけなら入っていないと見なす。
+    """
+    start, end = float(chunk["start"]), float(chunk["end"])
+    for other in speech_chunks:
+        if other is chunk or other["speaker"] == chunk["speaker"]:
+            continue
+        other_start, other_end = float(other["start"]), float(other["end"])
+        if other_end - other_start <= end - start:
+            continue
+        if other_start <= start + COVERED_MARGIN_S and end - COVERED_MARGIN_S <= other_end:
+            return True
+    return False
 
 
 def whisper_initial_prompt(context: str = "") -> str:
@@ -738,8 +767,8 @@ def transcribe_ipus(
     ipus = []
     id_digits = timecode_integer_digits(len(wav) / sample_rate)
     pause_threshold_s = max(pause_threshold_ms, 0) / 1000.0
-    # 重なり発話は Whisper が大きい方しか書き起こせないため、話者区間が重ならない exclusive 版を使う
-    speaker_turns = diarization.exclusive_speaker_diarization
+    # 重なり発話も区間として残す（別話者の発話にすっぽり入るものだけ、あとで中身を空にする）
+    speaker_turns = diarization.speaker_diarization
     if single_speaker:
         # 話者が1人の音声では、pyannote が別話者として切り出した区間もすべて同じ話者として扱う
         speaker_turns = speaker_turns.rename_labels({label: SINGLE_SPEAKER_LABEL for label in speaker_turns.labels()})
@@ -751,15 +780,16 @@ def transcribe_ipus(
     for turn_index, (turn, speaker_id) in enumerate(merged_turns, start=1):
         turn_start = float(turn.start)
         turn_end = float(turn.end)
+        # 前後の余白は同じ話者の区間までにとどめる（別話者とは重なってよい）
         previous_turns = [
             other_turn
-            for other_turn, _ in merged_turns
-            if float(other_turn.end) <= turn_start
+            for other_turn, other_speaker in merged_turns
+            if other_speaker == speaker_id and float(other_turn.end) <= turn_start
         ]
         next_turns = [
             other_turn
-            for other_turn, _ in merged_turns
-            if float(other_turn.start) >= turn_end
+            for other_turn, other_speaker in merged_turns
+            if other_speaker == speaker_id and float(other_turn.start) >= turn_end
         ]
         previous_end = max((float(other_turn.end) for other_turn in previous_turns), default=0.0)
         next_start = min(
@@ -801,20 +831,29 @@ def transcribe_ipus(
     speech_chunks = [
         chunk for chunk in speech_chunks if float(chunk["end"]) - float(chunk["start"]) >= min_ipu_s
     ]
+    for chunk in speech_chunks:
+        chunk["covered"] = is_covered_by_another_speaker(chunk, speech_chunks)
     # まず全 IPU の音声を切り出し、そのあとモデルに渡す（Qwen3-ASR はまとめて渡すと速い）
     segments = []
     for chunk in speech_chunks:
+        if chunk["covered"]:
+            # 相手の声にすっかり埋もれていて文字を取り出せないので、区間だけ残して書き起こさない
+            continue
         speech_start = float(chunk["start"])
         speech_end = float(chunk["end"])
         previous_chunks = [
             other_chunk
             for other_chunk in speech_chunks
-            if other_chunk is not chunk and float(other_chunk["end"]) <= speech_start
+            if other_chunk["speaker"] == chunk["speaker"]
+            and other_chunk is not chunk
+            and float(other_chunk["end"]) <= speech_start
         ]
         next_chunks = [
             other_chunk
             for other_chunk in speech_chunks
-            if other_chunk is not chunk and float(other_chunk["start"]) >= speech_end
+            if other_chunk["speaker"] == chunk["speaker"]
+            and other_chunk is not chunk
+            and float(other_chunk["start"]) >= speech_end
         ]
         previous_chunk_end = max(
             (float(other_chunk["end"]) for other_chunk in previous_chunks),
@@ -831,7 +870,7 @@ def transcribe_ipus(
         chunk_audio = wav[chunk_start_sample:chunk_end_sample]
         if chunk_audio.size == 0:
             continue
-        segments.append((str(chunk["speaker"]), speech_start, speech_end, chunk_audio))
+        segments.append((chunk, chunk_audio))
 
     total_segments = max(len(segments), 1)
 
@@ -846,10 +885,10 @@ def transcribe_ipus(
     confidence = [(None, None)] * len(segments)
     if use_qwen_asr:
         # 長さの近いものを同じバッチにすると、パディングが減って速くなる
-        order = sorted(range(len(segments)), key=lambda index: len(segments[index][3]))
+        order = sorted(range(len(segments)), key=lambda index: len(segments[index][1]))
         for batch_start in range(0, len(order), QWEN_ASR_BATCH_SIZE):
             batch = order[batch_start : batch_start + QWEN_ASR_BATCH_SIZE]
-            audios = [segments[index][3] for index in batch]
+            audios = [segments[index][1] for index in batch]
             if is_qwen_asr_model(model_name):
                 from tranosuke.confidence import transcribe_ruby
 
@@ -867,7 +906,7 @@ def transcribe_ipus(
                     texts[index] = text
             report_transcription_progress(batch_start + len(batch))
     else:
-        for segment_index, (_, _, _, chunk_audio) in enumerate(segments):
+        for segment_index, (_, chunk_audio) in enumerate(segments):
             with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp_wav_file:
                 tmp_path = tmp_wav_file.name
 
@@ -892,10 +931,18 @@ def transcribe_ipus(
 
     if custom_model is not None:
         _warn_leftover_tags(texts, custom_model)
-    for (speaker, speech_start, speech_end, _), text, (score, characters) in zip(segments, texts, confidence):
-        text = normalize_ipu_text(text)
-        if not text:
+    for (chunk, _), text, (score, characters) in zip(segments, texts, confidence):
+        chunk["IPU"] = normalize_ipu_text(text)
+        chunk["confidence"] = score
+        chunk["char_confidences"] = characters
+    for chunk in speech_chunks:
+        # 埋もれた区間は中身を空、確からしさを 0 にして、画面で直せるようにしておく
+        text = "" if chunk["covered"] else str(chunk.get("IPU") or "")
+        if not text and not chunk["covered"]:
             continue
+        speaker = str(chunk["speaker"])
+        speech_start = float(chunk["start"])
+        characters = None if chunk["covered"] else chunk.get("char_confidences")
         ipus.append(
             {
                 "filename": source.stem,
@@ -903,9 +950,9 @@ def transcribe_ipus(
                 "tier": f"IPU_{speaker}",
                 "IPUID": f"{float_to_timecode(speech_start, id_digits)}{speaker}",
                 "startTime": round(speech_start, 3),
-                "endTime": round(speech_end, 3),
+                "endTime": round(float(chunk["end"]), 3),
                 "IPU": text,
-                "confidence": score,
+                "confidence": 0.0 if chunk["covered"] else chunk.get("confidence"),
                 "char_confidences": json.dumps(characters) if characters is not None else None,
             }
         )

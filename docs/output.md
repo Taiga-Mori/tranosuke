@@ -10,7 +10,8 @@
 - `*_ch1.wav`, `*_ch2.wav`, ...
 - `IPU.csv`
 - `recording.json`（録音の種類をどう扱ったか）
-- `*_clean.wav`, `*_bleed_log.json`（1人1マイクで回り込みを取り除いたとき）
+- `debleed_*.wav`, `debleed_*.json`（1人1マイクで回り込みを取り除いたとき）
+- `denoise_mfg_*.wav`・`denoise_af2_*.wav`（ノイズを取り除いたとき。`mfg`＝MossFormerGAN、`af2`＝afftdn2）
 - `morpheme.csv`
 - `word.csv`
 - `word2IPU.csv`
@@ -111,3 +112,4 @@ filename,moraID,IPUID,nth,len
 ### Ruby-ASR の確信度
 
 `IPU.csv` の `confidence` は生成トークンの最低確率（0〜1）です。`char_confidences` は、正規化後の各文字に対応する値の JSON 配列です。対応が取れなかった値は `null` になります。対応しないモデルと手で修正した区間ではスコア欄が空になります。
+ほかの人の発話にすっぽり入っていて書き起こせなかった区間は、`IPU` が空・`confidence` が 0 になります（区間は残るので、あとから画面で埋められます）。

@@ -15,7 +15,8 @@ from pathlib import Path
 
 from tranosuke.config import get_app_paths
 
-JOB_TASKS = {"corpus": "コーパス作成", "transcribe": "IPU書き起こし"}
+JOB_TASKS = {"corpus": "コーパス作成", "transcribe": "IPU書き起こし",
+             "bleed": "回り込み除去", "denoise": "ノイズ除去", "redo": "直した書き起こしの反映"}
 JOB_STATUSES = {"waiting": "待ち", "running": "処理中", "done": "完了", "failed": "失敗", "interrupted": "中断"}
 # 進み具合をファイルに書く間隔（秒）
 PROGRESS_WRITE_INTERVAL_S = 2.0
@@ -184,6 +185,26 @@ def _run_job(job: dict) -> None:
     if job["task"] == "corpus":
         result = build_corpus(inputs, progress_callback=progress, **job["options"])
         job["result_dir"] = str(result.recording.output_dir)
+    elif job["task"] == "bleed":
+        from tranosuke.bleed import remove_bleed
+
+        cleaned = remove_bleed(job["inputs"], progress_callback=progress, **job["options"])
+        job["result_dir"] = str(cleaned[0].parent)
+    elif job["task"] == "redo":
+        # 画面で直した IPU.csv を使い、形態素解析・アラインメント・書き出しをやり直す
+        from tranosuke.corpus import _hide_csv
+        from tranosuke.editing import redo_analysis
+
+        folder = Path(job["inputs"][0]).parent
+        result = redo_analysis(folder, progress_callback=progress)
+        if job["options"].get("hide_csv"):
+            _hide_csv(folder, exclude=set(result["exported"].values()))
+        job["result_dir"] = str(folder)
+    elif job["task"] == "denoise":
+        from tranosuke.denoise import denoise_media
+
+        outputs = [denoise_media(path, progress_callback=progress, **job["options"]) for path in job["inputs"]]
+        job["result_dir"] = str(outputs[0].parent)
     else:
         csv_path, _ = transcribe_media_to_ipu_csv(inputs, progress_callback=progress, **job["options"])
         job["result_dir"] = str(Path(csv_path).parent)

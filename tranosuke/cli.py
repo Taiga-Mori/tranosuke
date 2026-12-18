@@ -7,6 +7,8 @@ import pandas as pd
 from tranosuke.alignment import align_phonemes_and_words
 from tranosuke.config import initialize_app, save_huggingface_token
 from tranosuke.corpus import build_corpus
+from tranosuke.bleed import remove_bleed
+from tranosuke.denoise import METHODS as DENOISE_METHODS
 from tranosuke.denoise import denoise_media
 from tranosuke.luu import build_luus_from_word_csv
 from tranosuke.media import convert_media_to_wavs
@@ -67,7 +69,8 @@ def _add_pipeline_arguments(parser: argparse.ArgumentParser, corpus: bool = Fals
     context.add_argument("--context", default="", help=CONTEXT_HELP)
     context.add_argument("--context-file", default=None, help="文脈を書いたテキストファイル（--context の代わり）")
     if corpus:
-        parser.add_argument("--denoise", action="store_true", help="ノイズを低減する（コーパス作成のみ）")
+        parser.add_argument("--denoise", action="store_true",
+                            help="定常ノイズを小さくする（コーパス作成のみ。回り込み除去のあとにかける）")
 
 
 def _pipeline_options(args: argparse.Namespace, corpus: bool) -> dict:
@@ -136,9 +139,18 @@ def build_parser() -> argparse.ArgumentParser:
     convert_parser.add_argument("--output-dir")
     convert_parser.add_argument("--no-split-channels", action="store_true")
 
-    denoise_parser = subparsers.add_parser("denoise")
+    denoise_parser = subparsers.add_parser("denoise", help="定常ノイズを小さくする")
     denoise_parser.add_argument("input_path")
     denoise_parser.add_argument("--output-dir")
+    denoise_parser.add_argument("--device", choices=["cpu", "cuda", "mps"], default=None,
+                                help="省略すると、使える計算機から自動で選ぶ")
+    denoise_parser.add_argument("--method", choices=sorted(DENOISE_METHODS), default=None,
+                                help="省略すると、GPU・MPS があれば mossformergan、なければ afftdn2")
+
+    bleed_parser = subparsers.add_parser("bleed", help="1 人 1 マイクの録音から、ほかの人の声の回り込みを取り除く")
+    bleed_parser.add_argument("channel_wavs", nargs="+", help="同時に録った話者ごとの wav（2 本以上）")
+    bleed_parser.add_argument("--output-dir")
+    bleed_parser.add_argument("--prefix", default="debleed_", help="出力の名前の頭に付ける文字")
 
     transcribe_parser = subparsers.add_parser("transcribe")
     _add_pipeline_arguments(transcribe_parser)
@@ -206,11 +218,8 @@ def build_parser() -> argparse.ArgumentParser:
     check_parser.add_argument("--device", choices=["cpu", "cuda", "mps"], default=None)
     check_parser.add_argument("--device-index", type=int, default=None)
 
-    gui_parser = subparsers.add_parser("gui")
-    gui_parser.add_argument("--port", type=int, default=None)
-
-    # 新しい画面（作りかけ。PANDA・CAMO・EAGLE と同じ作りのローカルのサーバ）
-    app_parser = subparsers.add_parser("app", help="新しい画面をブラウザで開く（作りかけ。今はコーパス作成だけ）")
+    # 画面（PANDA・CAMO・EAGLE と同じ作りの、手元で動くサーバ）
+    app_parser = subparsers.add_parser("app", help="画面をブラウザで開く")
     app_parser.add_argument("--host", default="127.0.0.1")
     app_parser.add_argument("--port", type=int, default=8770)
     app_parser.add_argument("--no-browser", action="store_true", help="ブラウザを開かない")
@@ -221,10 +230,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if args.command in {"morph", "align", "luu", "corpus", "gui"} or (
+    if args.command in {"morph", "align", "luu", "corpus"} or (
         args.command == "queue" and args.queue_command == "run"
     ):
-        # キューのワーカーでは、ノイズ低減を使うジョブがそのときに準備する
+        # キューのワーカーでは、ノイズ除去を使うジョブがそのときに準備する
         initialize_app(include_denoise=args.command == "corpus" and getattr(args, "denoise", False))
 
     if args.command == "queue":
@@ -329,7 +338,14 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "denoise":
         initialize_app(include_denoise=True)
-        print(denoise_media(args.input_path, output_dir=args.output_dir))
+        print(denoise_media(args.input_path, output_dir=args.output_dir,
+                            device=args.device or "auto", method=args.method))
+        return 0
+
+    if args.command == "bleed":
+        initialize_app()
+        for cleaned in remove_bleed(args.channel_wavs, output_dir=args.output_dir, prefix=args.prefix):
+            print(cleaned)
         return 0
 
     if args.command == "normalize":
@@ -398,15 +414,6 @@ def main(argv: list[str] | None = None) -> int:
 
         app_main(["--host", args.host, "--port", str(args.port)] + (["--no-browser"] if args.no_browser else []))
         return 0
-
-    if args.command == "gui":
-        import streamlit.web.cli as stcli
-
-        gui_script = str(Path(__file__).with_name("gui.py"))
-        sys.argv = ["streamlit", "run", gui_script, "--global.developmentMode=false"]
-        if args.port is not None:
-            sys.argv.append(f"--server.port={args.port}")
-        return stcli.main()
 
     return 1
 

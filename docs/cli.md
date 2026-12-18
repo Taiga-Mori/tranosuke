@@ -21,14 +21,40 @@ python -m tranosuke convert input.mp4
 python -m tranosuke convert input.mp4 --no-split-channels
 ```
 
-### 2. ノイズを低減
+### 2. ノイズを除去
 
 ```bash
 python -m tranosuke denoise input.wav
+python -m tranosuke denoise input.wav --method afftdn2      # 方法を選ぶ
+python -m tranosuke denoise input.wav --device cpu          # 計算機を選ぶ
 ```
 
-動画やmp3などを渡した場合は、まず48kHzモノラルwavに変換してからノイズ低減します。  
-この機能を初めて使うときだけ、DeepFilterNet の公式バイナリを自動ダウンロードします。
+空調・換気扇・サーという音・電源のハムなど、ずっと同じように鳴っている音（定常ノイズ）を小さくします。
+使える計算機に合わせて、方法を自動で選びます。
+
+| 方法 | 使うとき | 中身 | 速さ（CPU 4 スレッド） |
+|---|---|---|---|
+| `mossformergan` | GPU（CUDA）か MPS があるとき | MossFormerGAN_SE_16K に上限 12dB を付けたもの（強調した音に元の音を 10^(-12/20) 倍して足し戻す） | 実時間比 4.4（GPU では 0.13） |
+| `afftdn2` | CPU だけのとき | ffmpeg の `highpass=f=60:poles=2` を 2 回 ＋ `afftdn=nr=12:nf=-30:tn=1` | 実時間比 0.03 |
+
+出力は 16kHz モノラルの wav（`denoise_<手法>_<元の名前>.wav`。手法は `mfg`＝MossFormerGAN、`af2`＝afftdn2）です。動画やmp3などを渡した場合は、まず16kHzモノラルwavに変換します。  
+MossFormerGAN を初めて使うときだけ、重み（Apache-2.0、38MB）を Hugging Face から自動ダウンロードします。
+
+`afftdn2` は、ffmpeg の版によって出力が遅れます（9.1 では 25ms）。処理のたびにインパルスで遅れを測って戻すので、時刻はずれません。
+
+**書き起こしの前に既定ではかけません。** 2026-12 の比較（Chiba3Party・CEJC の実録音）では、ノイズ除去をかけても書き起こしは
+良くなりませんでした（MossFormerGAN 上限 12dB は「前処理なしと区別できない」、afftdn2 は条件によって 1〜2 ポイント悪化）。
+F0 や句末の音調を見たいとき、雑音が大きすぎて発話が見つからないときに使ってください。
+
+### 2-2. 回り込みを取り除く
+
+```bash
+python -m tranosuke bleed talk_A.wav talk_B.wav talk_C.wav
+```
+
+1 人 1 マイク（ピンマイクなど）で同時に録った 2 本以上の wav から、ほかの人の声が自分のマイクに入った分を取り除き、
+`debleed_<元の名前>.wav`（16kHz）を書きます。処理の記録は `debleed_<最初の名前>.json` に残ります。
+ノイズ除去といっしょに使うときは、**回り込み除去を先**にかけてください（順に使うコーパス作成・書き起こしでは自動でそうなります）。
 
 ### 3. IPU書き起こし
 
@@ -50,7 +76,7 @@ Apple Silicon の Mac で GPU（MPS）を使う場合:
 python -m tranosuke transcribe input.wav --device mps
 ```
 
-MPS で動くのは話者分離（DiariZen）と Ruby-ASR です。Whisper（faster-whisper）は MPS に対応していないため、MPS を選んでも CPU で動きます。音素アラインメントとノイズ低減は常に CPU です。
+MPS で動くのは話者分離（DiariZen）と Ruby-ASR です。Whisper（faster-whisper）は MPS に対応していないため、MPS を選んでも CPU で動きます。音素アラインメントは常に CPU です。ノイズ除去は GPU・MPS があればそれを使い、なければ ffmpeg（CPU）になります。
 
 話者ごとに別々のファイルで録った場合（話者は指定した順に A、B、C）:
 
@@ -78,17 +104,20 @@ python -m tranosuke transcribe input.wav --model-name large-v3 --beam-size 10
 
 処理内容:
 
-- DiariZen で話者区間を検出（話者区間が重ならない `exclusive_speaker_diarization` を使用）
-- 同一話者の短い隙間を結合
+- DiariZen で話者区間を検出（重なりもそのまま残す）
+- 同一話者の短い隙間を結合（別の話者とは重なったままにする）
 - 無音区間検出でIPU候補を分割・微調整
 - `--min-ipu-ms` 未満の区間を捨てる
-- Whisper または Ruby-ASR にバッファつき音声を渡して書き起こし
+- ほかの人の発話にすっぽり入る区間は書き起こさず、中身を空・確からしさ 0 にする
+- 残りを Whisper または Ruby-ASR にバッファつき音声を渡して書き起こし
 - 書き起こしを正規化（下記）
 - `IPU.csv` を出力
 
-重なり発話では Whisper は大きい方の声しか書き起こせないため、話者区間は重ならないものを使います。  
+発話の重なりはそのまま残します。ただし、ほかの人の発話にすっぽり入ってしまう区間（相手が話している最中のあいづちなど）は、
+その音から文字を取り出せないため書き起こしません。区間だけを残し、`IPU` を空、`confidence` を 0 にするので、
+画面の「書き起こしを直す」で確からしさの低い順に並べると先頭に来ます。頭や末尾が少し重なるだけの発話は書き起こします。  
 `--single-speaker` を付けると、pyannote が別話者として切り出した区間もすべて同じ話者（`A`）として扱います。話者を置き換えた結果、区間の間隔が `--pause-threshold-ms` 以内になったものはつなげます。話者が1人だけの音声で、pyannote が同じ人を複数の話者に分けてしまう場合に使います（話者分離自体は実行するので、処理時間は短くなりません）。  
-`--normalize-volume` を付けると、変換後の作業用 wav（`*_mono.wav`、ノイズ低減をした場合はその出力）の音量をそろえて上書きします。発話部分（20 ミリ秒ごとの音量が最大から 40 dB 以内のフレーム）の RMS が -20 dBFS になるように持ち上げ、ピークが 0.99 を超える場合はそこで止めます。話者分離・書き起こし・アラインメントはすべて音量をそろえた音声を使い、保存される wav もその音声です（入力ファイル自体は変更しません）。録音レベルの小さい音声で、Whisper の聞き取りを安定させるために使います。  
+`--normalize-volume` を付けると、変換後の作業用 wav（`*_mono.wav`、ノイズ除去をした場合はその出力）の音量をそろえて上書きします。発話部分（20 ミリ秒ごとの音量が最大から 40 dB 以内のフレーム）の RMS が -20 dBFS になるように持ち上げ、ピークが 0.99 を超える場合はそこで止めます。話者分離・書き起こし・アラインメントはすべて音量をそろえた音声を使い、保存される wav もその音声です（入力ファイル自体は変更しません）。録音レベルの小さい音声で、Whisper の聞き取りを安定させるために使います。  
 書き起こし時のバッファは書き起こしモデルに渡す音声だけに使います。出力されるIPU時刻は無音検出後の区間です。
 
 #### Ruby-ASR について
@@ -192,7 +221,7 @@ GPU0を使う場合:
 python -m tranosuke corpus input.mp4 --device cuda --device-index 0
 ```
 
-ノイズ低減も含める場合:
+ノイズ除去も含める場合（回り込み除去のあとにかかります）:
 
 ```bash
 python -m tranosuke corpus input.mp4 --denoise

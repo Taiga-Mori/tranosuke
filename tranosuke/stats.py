@@ -14,6 +14,7 @@ import soundfile as sf
 SPEAKER_COLUMNS = {
     "speaker": "話者",
     "n_ipus": "IPU の数",
+    "n_untranscribed": "そのうち書き起こしが空の IPU の数",
     "speech_s": "発話時間の合計（秒）",
     "speech_ratio": "音声全体に対する発話時間の割合",
     "mean_ipu_s": "IPU の長さの平均（秒）",
@@ -27,6 +28,7 @@ SUMMARY_COLUMNS = {
     "duration_s": "音声の長さ（秒）",
     "n_speakers": "話者数",
     "n_ipus": "IPU の数",
+    "n_untranscribed": "そのうち書き起こしが空の IPU の数",
     "voiced_s": "誰かが話している時間（秒）",
     "silence_s": "誰も話していない時間（秒）",
     "overlap_s": "2 人以上が同時に話している時間（秒）",
@@ -91,6 +93,11 @@ def compute_stats(df_ipu: pd.DataFrame, df_mora: pd.DataFrame | None = None, dur
         for speaker, group in df_ipu.groupby("speaker")
     }
     moras = df_mora["speaker"].astype(str).value_counts() if df_mora is not None and not df_mora.empty else None
+
+    def _count_untranscribed(rows: pd.DataFrame) -> int:
+        """中身が空の IPU の数（相手の発話に埋もれて書き起こせなかった区間）。"""
+        return int((rows["IPU"].fillna("").astype(str).str.strip() == "").sum())
+
     rows = []
     for speaker, group in df_ipu.groupby("speaker"):
         speech = _union_length(intervals[speaker])
@@ -99,6 +106,7 @@ def compute_stats(df_ipu: pd.DataFrame, df_mora: pd.DataFrame | None = None, dur
             {
                 "speaker": speaker,
                 "n_ipus": len(group),
+                "n_untranscribed": _count_untranscribed(group),
                 "speech_s": round(speech, 3),
                 "speech_ratio": round(speech / duration_s, 4) if duration_s else None,
                 "mean_ipu_s": round(group["length"].mean(), 3),
@@ -115,6 +123,7 @@ def compute_stats(df_ipu: pd.DataFrame, df_mora: pd.DataFrame | None = None, dur
         "duration_s": round(duration_s, 3),
         "n_speakers": len(intervals),
         "n_ipus": len(df_ipu),
+        "n_untranscribed": _count_untranscribed(df_ipu),
         "voiced_s": round(voiced, 3),
         "silence_s": round(max(duration_s - voiced, 0.0), 3),
         "overlap_s": round(overlap, 3),

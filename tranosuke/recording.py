@@ -3,7 +3,7 @@
 録り方（RECORDING_MODES）によって、次のどちらかにする。
 - 全員を混ぜた 1 本の音声（mixed_wav）を、話者分離して書き起こす。
 - 1 人 1 マイクの音声（speaker_wavs）を、話者ごとに書き起こす（話者分離は使わない）。
-  ほかの人の声の回り込みを取り除き（remove_bleed）、必要ならノイズを低減する。
+  ほかの人の声の回り込みを取り除き（remove_bleed）、必要ならノイズを除去する（順序はこの通りに固定）。
 """
 
 import json
@@ -36,7 +36,7 @@ class PreparedRecording:
     output_dir: Path
     # 全員を混ぜた音声（話者分離に使う。1 人 1 マイクのときも、全体を聞くための参考として作る）
     mixed_wav: Path
-    # 1 人 1 マイクのときの、話者ごとの音声（回り込みの除去・ノイズ低減のあと）。空なら mixed_wav を話者分離する
+    # 1 人 1 マイクのときの、話者ごとの音声（回り込みの除去・ノイズ除去のあと）。空なら mixed_wav を話者分離する
     speaker_wavs: list[Path] = field(default_factory=list)
     speaker_names: list[str] = field(default_factory=list)
     layout: ChannelLayout | None = None
@@ -110,6 +110,7 @@ def prepare_recording(
     output_dir: str | Path | None = None,
     remove_bleed: bool = True,
     denoise: bool = False,
+    denoise_device: str = "auto",
     normalize_volume: bool = False,
     progress_callback: ProgressCallback | None = None,
 ) -> PreparedRecording:
@@ -171,13 +172,14 @@ def prepare_recording(
             report(0.2, "回り込みを取り除いています")
             speaker_wavs = run_bleed_removal(speaker_wavs, output_dir=target_dir)
     if denoise:
-        from tranosuke.denoise import denoise_media
+        from tranosuke.denoise import METHODS, denoise_media, select_method
 
-        report(0.7, "ノイズ低減を実行しています")
+        method = select_method(denoise_device)
+        report(0.7, f"ノイズを取り除いています（{METHODS[method]}）")
         if per_speaker:
-            speaker_wavs = [Path(denoise_media(path)) for path in speaker_wavs]
+            speaker_wavs = [Path(denoise_media(path, device=denoise_device)) for path in speaker_wavs]
         else:
-            mixed_wav = Path(denoise_media(mixed_wav))
+            mixed_wav = Path(denoise_media(mixed_wav, device=denoise_device))
     if normalize_volume:
         report(0.9, "音量をそろえています")
         for path in speaker_wavs or [mixed_wav]:

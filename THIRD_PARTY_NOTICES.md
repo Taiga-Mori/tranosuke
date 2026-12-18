@@ -32,6 +32,36 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## ClearerVoice-Studio（ノイズ除去の MossFormerGAN）
+
+- 取り込んだ場所: `tranosuke/third_party/mossformer_gan_se/`
+- 元: https://github.com/modelscope/ClearerVoice-Studio の `clearvoice/models/mossformer_gan_se/`（`generator.py`・`conv_module.py`・
+  `mossformer.py`・`se_layer.py`・`fsmn.py`・`conformer.py`・`get_layer_from_string.py`）。
+  推論にしか使わないので、識別器（`discriminator.py`）の読み込みと学習用の分岐を外している（とらのすけの作者による）。
+  音声を強調する手順（10 秒窓での区切り、振幅の 0.3 乗の圧縮、STFT の設定）は `tranosuke/denoise.py` に書き直してあり、
+  計算は公式の `clearvoice/utils/decode.py` と同じ（複素数を使わない書き方にして、Apple の MPS でも動くようにした）。
+- モデルの重み（Hugging Face の `alibabasglab/MossFormerGAN_SE_16K`）も Apache-2.0 です。
+
+```text
+                                 Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+
+   （全文: https://www.apache.org/licenses/LICENSE-2.0 ）
+```
+
 ## DiariZen（話者分離）
 
 - 取り込んだ場所: `tranosuke/third_party/diarizen/`
