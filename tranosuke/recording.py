@@ -8,6 +8,7 @@
 
 import json
 import os
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -63,9 +64,14 @@ def speaker_name(index: int) -> str:
     return name
 
 
+# ファイル名の末尾の話者の札（_A・-B・_1・_IC01・_ch1・_spk2 など）
+_SPEAKER_TAG = re.compile(r"[-_. ](?:[A-Za-z]|\d{1,2}|[A-Za-z]{1,4}\d{1,3})$")
+
+
 def _common_name(paths: list[Path]) -> str:
-    """話者ごとのファイル名の共通部分（chiba0132-A.wav, chiba0132-B.wav → chiba0132）。"""
-    prefix = os.path.commonprefix([path.stem for path in paths]).rstrip("-_. ")
+    """話者ごとのファイル名の共通部分（chiba0132-A.wav, chiba0132-B.wav → chiba0132。
+    C002_008_IC01.wav, C002_008_IC02.wav → C002_008。話者の札を先に除いてから共通部分を取る）。"""
+    prefix = os.path.commonprefix([_SPEAKER_TAG.sub("", path.stem) for path in paths]).rstrip("-_. ")
     return prefix or paths[0].stem
 
 

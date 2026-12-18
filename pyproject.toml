@@ -31,8 +31,14 @@ cpu = ["torch==2.9.0", "torchaudio==2.9.0"]
 cu126 = ["torch==2.9.0", "torchaudio==2.9.0"]
 cu128 = ["torch==2.9.0", "torchaudio==2.9.0"]
 
+# デスクトップアプリ（tranosuke-app）に使う窓
+desktop = ["pywebview>=5"]
+
 [project.scripts]
 tranosuke = "tranosuke.cli:main"
+
+[project.gui-scripts]
+tranosuke-app = "tranosuke.web.desktop:main"
 
 [build-system]
 requires = ["setuptools>=64,<81"]
@@ -40,6 +46,9 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["tranosuke*"]
+
+[tool.setuptools.package-data]
+"tranosuke.web" = ["static/*"]
 
 [tool.uv]
 conflicts = [[{ extra = "cpu" }, { extra = "cu126" }, { extra = "cu128" }]]

@@ -208,6 +208,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     gui_parser = subparsers.add_parser("gui")
     gui_parser.add_argument("--port", type=int, default=None)
+
+    # 新しい画面（作りかけ。PANDA・CAMO・EAGLE と同じ作りのローカルのサーバ）
+    app_parser = subparsers.add_parser("app", help="新しい画面をブラウザで開く（作りかけ。今はコーパス作成だけ）")
+    app_parser.add_argument("--host", default="127.0.0.1")
+    app_parser.add_argument("--port", type=int, default=8770)
+    app_parser.add_argument("--no-browser", action="store_true", help="ブラウザを開かない")
     return parser
 
 
@@ -385,6 +391,12 @@ def main(argv: list[str] | None = None) -> int:
         print(result.phoneme_csv)
         print(result.mora_csv)
         print(result.mora2ipu_csv)
+        return 0
+
+    if args.command == "app":
+        from tranosuke.web.server import main as app_main
+
+        app_main(["--host", args.host, "--port", str(args.port)] + (["--no-browser"] if args.no_browser else []))
         return 0
 
     if args.command == "gui":
