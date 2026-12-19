@@ -173,7 +173,8 @@ def analyze_ipus(df_ipu: pd.DataFrame) -> pd.DataFrame:
     if paths.system == "Windows":
         dic_path = Path(str(dic_path).replace("\\", "/"))
 
-    tagger = MeCab.Tagger(f"-r /dev/null -d {dic_path}")
+    # mecabrc が無くても動くよう、-r には辞書の dicrc を渡す（/dev/null は Windows に無い）
+    tagger = MeCab.Tagger(f"-r {dic_path}/dicrc -d {dic_path}")
     tagger.parse("")
 
     rows = []
