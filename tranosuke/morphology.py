@@ -169,9 +169,9 @@ def analyze_ipus(df_ipu: pd.DataFrame) -> pd.DataFrame:
     Convert IPU rows into morpheme rows with phoneme strings.
     """
     paths = get_app_paths()
-    dic_path = _resolve_mecab_dictionary_path(paths.unidic_dir)
-    if paths.system == "Windows":
-        dic_path = Path(str(dic_path).replace("\\", "/"))
+    # MeCab は引数の「\」を取り除くので、Windows でも「/」区切りの文字列で渡す
+    # （Path に戻すと Windows では「\」に戻ってしまう）
+    dic_path = Path(_resolve_mecab_dictionary_path(paths.unidic_dir)).as_posix()
 
     # mecabrc が無くても動くよう、-r には辞書の dicrc を渡す（/dev/null は Windows に無い）
     tagger = MeCab.Tagger(f"-r {dic_path}/dicrc -d {dic_path}")
