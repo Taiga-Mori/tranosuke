@@ -212,6 +212,8 @@ def load_custom_asr_model(folder: str | Path) -> CustomAsrModel:
     """モデルのフォルダの tranosuke.yaml を読む。書き方が正しくなければ ValueError。"""
     folder = Path(folder).expanduser()
     source = folder / CUSTOM_MODEL_FILE
+    if not source.is_file():
+        raise ValueError(f"モデルのフォルダに {CUSTOM_MODEL_FILE} がありません: {folder}")
     with open(source, "r", encoding="utf-8") as file:
         try:
             data = yaml.safe_load(file) or {}

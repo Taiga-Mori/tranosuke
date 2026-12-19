@@ -14,17 +14,6 @@ from tranosuke.luu import build_luus_from_word_csv
 from tranosuke.media import convert_media_to_wavs
 from tranosuke.morphology import analyze_ipu_csv
 from tranosuke.export import EXPORT_FORMATS, export_annotations
-from tranosuke.job_queue import (
-    JOB_STATUSES,
-    JOB_TASKS,
-    add_job,
-    clear_finished,
-    list_jobs,
-    remove_job,
-    retry_job,
-    run_queue,
-    worker_pid,
-)
 from tranosuke.recording import RECORDING_MODES
 from tranosuke.transcription import (
     DEFAULT_MIN_IPU_MS,
@@ -50,7 +39,7 @@ MODEL_NAME_HELP = (
 
 
 def _add_pipeline_arguments(parser: argparse.ArgumentParser, corpus: bool = False) -> None:
-    """IPU書き起こし・コーパス作成・キューへの登録で共通の引数。"""
+    """IPU書き起こし・コーパス作成で共通の引数。"""
     parser.add_argument("input_path", nargs="+", help=INPUT_HELP)
     parser.add_argument("--recording", choices=list(RECORDING_MODES), default="auto", help=RECORDING_HELP)
     parser.add_argument("--no-bleed-removal", action="store_true", help=BLEED_HELP)
@@ -94,19 +83,6 @@ def _pipeline_options(args: argparse.Namespace, corpus: bool) -> dict:
     if corpus:
         options["use_denoise"] = args.denoise
     return options
-
-
-def _print_jobs() -> None:
-    jobs = list_jobs()
-    if not jobs:
-        print("ジョブはありません")
-    for job in jobs:
-        status = JOB_STATUSES.get(job["status"], job["status"])
-        progress = f" {int(job['progress'] * 100)}% {job['message']}" if job["status"] == "running" else ""
-        error = f"  {job['error']}" if job.get("error") else ""
-        print(f"{job['id']}  {status}{progress}  {JOB_TASKS[job['task']]}  {' '.join(job['inputs'])}{error}")
-    pid = worker_pid()
-    print(f"ワーカー: 動いています（プロセス {pid}）" if pid else "ワーカー: 止まっています", file=sys.stderr)
 
 
 def _input_paths(paths: list[str]) -> str | list[str]:
@@ -178,24 +154,14 @@ def build_parser() -> argparse.ArgumentParser:
     corpus_parser = subparsers.add_parser("corpus")
     _add_pipeline_arguments(corpus_parser, corpus=True)
 
-    queue_parser = subparsers.add_parser("queue", help="複数の音声を登録して、順番に自動で処理する（キュー）")
-    queue_commands = queue_parser.add_subparsers(dest="queue_command", required=True)
-    queue_add = queue_commands.add_parser("add", help="ジョブを登録する（処理は queue run または GUI のキュー画面で始める）")
-    queue_add.add_argument("task", choices=list(JOB_TASKS), help="corpus（コーパス作成）か transcribe（IPU書き起こし）")
-    _add_pipeline_arguments(queue_add, corpus=True)
-    queue_commands.add_parser("list", help="ジョブを一覧する")
-    queue_run = queue_commands.add_parser("run", help="待ちのジョブを 1 件ずつ処理する（なくなったら終わる）")
-    queue_run.add_argument("--wait", action="store_true", help="待ちのジョブがなくなっても終わらず、新しいジョブを待つ")
-    queue_remove = queue_commands.add_parser("remove", help="ジョブを消す（処理中のものは消せない）")
-    queue_remove.add_argument("job_ids", nargs="+")
-    queue_retry = queue_commands.add_parser("retry", help="失敗・中断したジョブを待ちに戻す")
-    queue_retry.add_argument("job_ids", nargs="+")
-    queue_commands.add_parser("clear", help="完了・失敗・中断のジョブをまとめて消す")
-
     anonymize_parser = subparsers.add_parser("anonymize", help="固有名詞の候補を一覧し、選んだ語をテキストと音声で伏せる")
     anonymize_parser.add_argument("output_dir", help="IPU.csv と音声がある作業用フォルダ")
     anonymize_parser.add_argument("--all-words", action="store_true", help="候補の一覧に固有名詞以外も含める")
     anonymize_parser.add_argument("--select", nargs="+", metavar="ID", help="伏せ字にする語の ID")
+    anonymize_parser.add_argument(
+        "--span", nargs="+", metavar="区間",
+        help="ピー音にする区間（秒）。「12.3-13.1」で全部のマイク、「12.3-13.1:A,B」で話者 A と B のマイクだけ。書き起こしは変えない",
+    )
 
     export_parser = subparsers.add_parser(
         "export", help="作業用フォルダの結果を ELAN（.eaf）・Praat（.TextGrid）・会話分析の書式に書き出す"
@@ -230,30 +196,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if args.command in {"morph", "align", "luu", "corpus"} or (
-        args.command == "queue" and args.queue_command == "run"
-    ):
-        # キューのワーカーでは、ノイズ除去を使うジョブがそのときに準備する
+    if args.command in {"morph", "align", "luu", "corpus"}:
         initialize_app(include_denoise=args.command == "corpus" and getattr(args, "denoise", False))
-
-    if args.command == "queue":
-        if args.queue_command == "add":
-            job = add_job(args.task, args.input_path, _pipeline_options(args, corpus=args.task == "corpus"))
-            print(job["id"])
-        elif args.queue_command == "list":
-            _print_jobs()
-        elif args.queue_command == "run":
-            count = run_queue(stop_when_empty=not args.wait)
-            print(f"{count} 件処理しました", file=sys.stderr)
-        elif args.queue_command == "remove":
-            for job_id in args.job_ids:
-                remove_job(job_id)
-        elif args.queue_command == "retry":
-            for job_id in args.job_ids:
-                retry_job(job_id)
-        elif args.queue_command == "clear":
-            print(f"{clear_finished()} 件消しました")
-        return 0
 
     if args.command == "init":
         paths = initialize_app()
@@ -311,10 +255,11 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if leftovers else 0
 
     if args.command == "anonymize":
-        from tranosuke.anonymize import anonymize, review_words
+        from tranosuke.anonymize import anonymize, parse_span, review_words
 
-        if args.select:
-            print(anonymize(args.output_dir, set(args.select)))
+        if args.select or args.span:
+            spans = [parse_span(text) for text in args.span or []]
+            print(anonymize(args.output_dir, set(args.select or []), spans=spans))
         else:
             for word in review_words(args.output_dir, all_words=args.all_words):
                 print(f"{word.key}\t{word.start:.3f}–{word.end:.3f}\t{word.text}")

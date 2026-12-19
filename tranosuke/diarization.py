@@ -20,6 +20,20 @@ EMBEDDING_REPO = "pyannote/wespeaker-voxceleb-resnet34-LM"
 EMBEDDING_FILE = "pytorch_model.bin"
 # 区間の推定をならす幅（フレーム数）。DiariZen の設定どおり
 MEDIAN_FILTER_FRAMES = 11
+# MPS（Apple GPU）でまとめて計算する区切りの数。DiariZen の設定（32）のままだと作業用のメモリが
+# 16〜21GB に膨らみ、24GB の M3 ではスワップに追い出されて 5 分の音声に 16 分かかった。
+# 8 なら 8GB・1 分 24 秒、4 なら 5GB・1 分 53 秒。GPU に使える目安が小さい Mac（16GB 以下）では 4 にする
+MPS_BATCH_SIZE = 8
+MPS_SMALL_BATCH_SIZE = 4
+MPS_SMALL_MEMORY_BYTES = 18 * 1000**3
+
+
+def _mps_batch_size() -> int:
+    try:
+        recommended = torch.mps.recommended_max_memory()
+    except Exception:
+        return MPS_SMALL_BATCH_SIZE
+    return MPS_BATCH_SIZE if recommended >= MPS_SMALL_MEMORY_BYTES else MPS_SMALL_BATCH_SIZE
 
 
 def _allow_torch_checkpoint_globals() -> None:
@@ -87,6 +101,9 @@ def load_diarization_pipeline(device: str = "cpu", device_index: int | None = No
         pipeline.to(torch.device(f"cuda:{device_index or 0}"))
     elif device == "mps":
         pipeline.to(torch.device("mps"))
+        batch_size = min(inference["batch_size"], _mps_batch_size())
+        pipeline.segmentation_batch_size = batch_size
+        pipeline.embedding_batch_size = batch_size
     return pipeline
 
 
@@ -100,4 +117,8 @@ def diarize(pipeline, waveform, sample_rate: int, num_speakers: int | None = Non
             "max_speakers": getattr(pipeline, "max_speakers", 20),
         }
     )
-    return pipeline({"waveform": waveform, "sample_rate": sample_rate}, hook=hook, **bounds)
+    result = pipeline({"waveform": waveform, "sample_rate": sample_rate}, hook=hook, **bounds)
+    if str(getattr(pipeline, "device", "")).startswith("mps"):
+        # MPS は使い終わった作業用メモリを手元に残すので、書き起こしや次の話者の前に返す
+        torch.mps.empty_cache()
+    return result

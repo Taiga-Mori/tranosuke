@@ -1,9 +1,14 @@
 import os
+import warnings
 
 __version__ = "0.1.0"
 
 # MPS 未対応の演算があっても落ちずに CPU で計算させる（torch を import する前に設定が必要）
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
+
+# 音声は soundfile で読み、pyannote にはメモリ上の波形を渡すので torchcodec は使わない。
+# FFmpeg の共有ライブラリが無い環境で pyannote が import 時に出す警告は、結果に関係しないので出さない
+warnings.filterwarnings("ignore", message=r"\s*torchcodec is not installed correctly", category=UserWarning)
 
 from tranosuke.alignment import align_phonemes_and_words
 from tranosuke.bleed import remove_bleed

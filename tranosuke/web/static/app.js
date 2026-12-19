@@ -1,20 +1,109 @@
-// とらのすけの画面。録音（1 つ、または話者ごとの複数のファイル）を並べ、共通の設定で、まとめてキューに入れる。
+// とらのすけの画面。左の一覧で処理を選び、右で入れるもの・設定を決めて始める。処理は 1 件ずつ。
 import { applyIcons, icon, iconButton } from '/icons.js';
 
 const $ = id => document.getElementById(id);
 const SETTINGS_KEY = 'tranosuke-settings';
-const RECORDINGS_KEY = 'tranosuke-recordings';
+const INPUTS_KEY = 'tranosuke-inputs';
 const SPEAKERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+const DESKTOP_HINT = '（この画面では、OS のファイル選択の窓が使えないときは、とらのすけの中の一覧から選びます）';
 
-let recordings = JSON.parse(localStorage.getItem(RECORDINGS_KEY) || '[]');  // [{files: [{path, name, ok}]}]
+// --- 処理の一覧 ---
+// inputs: 入れるもの（下の SLOTS の名前）。settings: 出す設定（下の FIELDS の名前）。
+// outputs: named なら出力先の中に「録音の名前」のフォルダを作り、plain なら出力先にそのまま書く
+const TASKS = [
+  {id: 'corpus', group: 'まとめて', icon: 'corpus', label: 'コーパスを作る',
+   lead: '会話の音声や動画から、書き起こし・形態素解析・音素と単語のアラインメント・書き出しまで、ひと通り行います。',
+   inputs: ['media'], settings: ['recording_mode', 'remove_bleed', 'denoise', 'model_name', 'num_speakers', 'context', 'formats', 'output_dir'],
+   outputs: 'named'},
+  {id: 'convert', group: '音声の準備', icon: 'addVideo', label: 'wav に変換',
+   lead: '音声や動画を 16 kHz の wav にします。複数チャンネルのファイルなら、チャンネルごとの wav も作ります。',
+   inputs: ['media'], settings: ['split_channels', 'output_dir'], outputs: 'plain'},
+  {id: 'bleed', icon: 'bleed', label: '回り込み除去',
+   lead: '1 人 1 マイクで同時に録ったファイルから、ほかの人の声が自分のマイクに入った分（回り込み）を取り除きます。',
+   inputs: ['media'], settings: ['output_dir'], outputs: 'named', minMedia: 2},
+  {id: 'denoise', icon: 'noise', label: 'ノイズ除去',
+   lead: '空調の音・サーという音・電源のハムなど、ずっと鳴っている音を小さくします。書き起こしは良くならないので、F0 や句末の音調を見たいときに使います。',
+   inputs: ['media'], settings: ['denoise_method', 'output_dir'], outputs: 'named'},
+  {id: 'transcribe', group: '書き起こし', icon: 'transcribe', label: '書き起こす',
+   lead: '話者分離と書き起こしをして、IPU.csv を作ります。書き起こしを直してから解析したいときに使います。',
+   inputs: ['media'], settings: ['recording_mode', 'remove_bleed', 'model_name', 'num_speakers', 'context', 'output_dir'], outputs: 'named'},
+  {id: 'editor', icon: 'edit', label: '書き起こしを直す', view: 'editor'},
+  {id: 'normalize', icon: 'wand', label: '書き起こしを整える',
+   lead: 'IPU.csv の数字や記号を読みに直し（例: 3時 → 三時）、空になった発話と短すぎる発話を除きます。自分で作った IPU.csv や古い IPU.csv を解析する前に使います。元のファイルは日時つきの控えを残して上書きします。',
+   inputs: ['ipu'], settings: ['min_ipu_ms']},
+  {id: 'morph', group: '解析', icon: 'analyze', label: '形態素解析',
+   lead: 'IPU.csv の書き起こしを形態素に分け、読みと音素を付けた morpheme.csv を作ります（UniDic-CSJ）。',
+   inputs: ['ipu'], settings: ['output_dir'], outputs: 'plain'},
+  {id: 'align', icon: 'textPath', label: 'アラインメント',
+   lead: 'IPU.csv と音声から、音素・単語・モーラの時刻を求めます（強制アラインメント）。morpheme.csv がなければ、先に形態素解析もします。',
+   inputs: ['ipu', 'morpheme', 'media'], settings: ['output_dir'], outputs: 'plain'},
+  {id: 'luu', icon: 'group', label: 'LUU を作る',
+   lead: 'アラインメントでできた word.csv から、長い発話単位（LUU）を作ります。',
+   inputs: ['word'], settings: ['output_dir'], outputs: 'plain'},
+  {id: 'export', group: '仕上げ', icon: 'download', label: '書き出す',
+   lead: '作業用フォルダの CSV を、ELAN（EAF）・Praat（TextGrid）・会話分析の書式に書き出します。',
+   inputs: ['folder'], settings: ['export_formats']},
+  {id: 'anonymize', icon: 'stop', label: '伏せ字にする',
+   lead: '音声を聞いて伏せたい区間を決め、その時間をピー音に置き換えたコピーを、作業用フォルダの anonymized/ に作ります。固有名詞などの候補の語を選ぶと、書き起こしも ■ にします。公開する前には、候補に出なかった名前や内容も確かめてください。',
+   inputs: ['folder'], settings: ['all_words'], candidates: true},
+  {id: 'check_model', group: 'モデル', icon: 'sound', label: '自分のモデルを試す',
+   lead: 'tranosuke.yaml を置いた自分のモデルで、音声の先頭 60 秒を 10 秒ずつ書き起こし、モデルの生の出力と後処理後の文を並べます。',
+   inputs: ['model', 'media'], settings: []},
+];
+const taskById = Object.fromEntries(TASKS.map(task => [task.id, task]));
+
+// 入れるもの。kind は選ぶものの種類（media: 音声・動画、csv: 表、folder: フォルダ）
+const SLOTS = {
+  media: {kind: 'media', multiple: true, label: '会話の音声・動画'},
+  ipu: {kind: 'csv', label: 'IPU.csv', hint: '発話の表（列: speaker・startTime・endTime・IPU など。とらのすけが作ったものと同じ形）'},
+  morpheme: {kind: 'csv', label: 'morpheme.csv', optional: true, hint: '任意。なければ IPU.csv から形態素解析します'},
+  word: {kind: 'csv', label: 'word.csv', hint: 'アラインメントでできた単語の表'},
+  folder: {kind: 'folder', label: '作業用フォルダ', hint: 'IPU.csv などがあるフォルダ（コーパスを作ったときの出力先）'},
+  model: {kind: 'folder', label: 'モデルのフォルダ', hint: 'tranosuke.yaml を置いたフォルダ'},
+};
+// 処理ごとの、音声・動画の説明
+const MEDIA_HINTS = {
+  corpus: '一つの会話を個別のピンマイクで録った場合は、全て入れてください（入れた順に話者 A・B・C…）。',
+  transcribe: '一つの会話を個別のピンマイクで録った場合は、全て入れてください（入れた順に話者 A・B・C…）。',
+  convert: '何本でも入れられます。1 本ずつ wav にします。',
+  bleed: '同じ会話を同時に録った、話者ごとのファイルを 2 本以上入れてください。',
+  denoise: '何本でも入れられます。1 本ずつノイズを取り除きます。',
+  align: '1 本の音声、または IPU.csv の話者と同じ数の話者ごとの音声（話者の名前の順に A・B・C…）。',
+  check_model: '任意。入れなければ、付属のサンプル音声（sample/sample.wav）で試します。',
+};
+const MEDIA_OPTIONAL = new Set(['check_model']);
+
 let settings = Object.assign({
-  task: 'corpus', group: 'auto', recording_mode: 'auto', remove_bleed: true, denoise: false,
-  denoise_method: 'auto', model_name: 'ruby-subtitle',
-  num_speakers: 0, context: '', formats: ['csv', 'eaf'], output_dir: '', last_dir: '',
-  editing_dir: '', order: 'time', export_formats: ['eaf', 'stats'],
+  task: 'corpus', recording_mode: 'auto', remove_bleed: true, denoise: false, denoise_method: 'auto',
+  model_name: 'ruby-subtitle', num_speakers: 0, context: '', formats: ['csv', 'eaf'], output_dir: '',
+  split_channels: true, min_ipu_ms: 100, export_formats: ['eaf'], all_words: false,
+  last_dir: '', order: 'time',
 }, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'));
+// 入れたもの（処理をまたいで使い回す）。media は [{path, name}]、ほかはパスの文字列
+let inputs = Object.assign({media: [], ipu: '', morpheme: '', word: '', folder: '', model: ''},
+                           JSON.parse(localStorage.getItem(INPUTS_KEY) || '{}'));
+// キューがあったころの保存を片づける
+for (const key of ['tranosuke-recordings', 'tranosuke-recording']) localStorage.removeItem(key);
+delete settings.group;
+// アドレスの # で処理を選べる（例: http://127.0.0.1:8770/#align）
+if (taskById[location.hash.slice(1)]) settings.task = location.hash.slice(1);
+if (!taskById[settings.task]) settings.task = 'corpus';
+if (settings.editing_dir && !inputs.folder) inputs.folder = settings.editing_dir;
+delete settings.editing_dir;
+// 基礎統計量は画面では作らない
+settings.export_formats = (settings.export_formats || []).filter(name => name !== 'stats');
+if (!settings.export_formats.length) settings.export_formats = ['eaf'];
+
 let models = [];
+let exportFormats = {};
 let stopped = false;
+let job = null;            // いまの（または最後の）処理
+let dismissedJob = null;   // 結果を閉じた処理の ID
+let candidates = null;     // 伏せ字の画面で読み込んだもの {dir, words, exists, audio: [{key, label, name, duration}]}
+const chosenWords = new Set();
+let spans = [];            // 時間で指定して伏せる区間 [{start, end, targets: Set(音声のキー)}]（start・end は入力欄の文字）
+let activeSpan = -1;       // 「ここを始まりに／終わりに」で時刻を入れる区間
+let lastPlayer = null;     // 最後に使った音声の再生バー（区間を足すときの時刻に使う）
 
 async function request(url, options = {}) {
   if (options.body && typeof options.body !== 'string') {
@@ -26,202 +115,67 @@ async function request(url, options = {}) {
   return data;
 }
 
-function status(text = '', error = false) {
-  $('status').textContent = text;
-  $('status').classList.toggle('error', error);
-}
-
 function save() {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-  localStorage.setItem(RECORDINGS_KEY, JSON.stringify(recordings));
+  localStorage.setItem(INPUTS_KEY, JSON.stringify(inputs));
 }
 
-const baseName = path => path.split(/[\\/]/).pop();
-const dirName = path => path.replace(/[\\/][^\\/]*$/, '');
-const stem = name => name.replace(/\.[^.]+$/, '');
-
-// 「名前でまとめる」: 末尾の話者の札（_A・-B・_1・_IC01・_ch1・_spk2 など）を除いた名前が同じファイルを 1 つの録音にする。
-// 札のないファイル（denoise_mfg_sample.wav など）はまとめない
-const SPEAKER_TAG = /[-_. ](?:[A-Za-z]|\d{1,2}|[A-Za-z]{1,4}\d{1,3})$/;
-function groupKey(file) {
-  const name = stem(file.name);
-  return SPEAKER_TAG.test(name) ? dirName(file.path) + '/' + name.replace(SPEAKER_TAG, '') : file.path;
-}
-
-// 録音の名前: 話者ごとのファイル名から話者の札を除いた共通部分（会話1_A.wav・会話1_B.wav → 会話1、
-// C002_008_IC01.wav・C002_008_IC02.wav → C002_008）。サーバの tranosuke.recording._common_name と同じ考え方
-function commonName(files) {
-  if (files.length === 1) return stem(files[0].name);
-  const stems = files.map(file => stem(file.name).replace(SPEAKER_TAG, ''));
-  let prefix = stems[0];
-  for (const other of stems.slice(1)) while (!other.startsWith(prefix)) prefix = prefix.slice(0, -1);
-  return prefix.replace(/[-_. ]+$/, '') || stem(files[0].name);
-}
-
-function addFiles(files) {
-  const usable = files.filter(file => file.ok);
-  if (!usable.length) return;
-  const known = new Set(recordings.flatMap(rec => rec.files.map(file => file.path)));
-  const fresh = usable.filter(file => !known.has(file.path));
-  if (settings.group === 'one') {
-    recordings.push({files: fresh});
-  } else if (settings.group === 'each') {
-    for (const file of fresh) recordings.push({files: [file]});
-  } else {
-    const groups = new Map();
-    for (const file of fresh) {
-      const key = groupKey(file);
-      groups.set(key, [...(groups.get(key) || []), file]);
-    }
-    for (const group of groups.values()) recordings.push({files: group});
-  }
-  recordings = recordings.filter(rec => rec.files.length);
-  if (fresh.length) settings.last_dir = dirName(fresh[fresh.length - 1].path);
-  save();
-  render();
-}
-
-async function addPaths(paths) {
-  if (!paths.length) return;
-  try {
-    const {files} = await request('/api/check', {body: {paths}});
-    const bad = files.filter(file => !file.ok);
-    addFiles(files);
-    status(bad.length ? `読めないファイル: ${bad.map(file => file.name || file.path).join('、')}` : '', Boolean(bad.length));
-  } catch (error) {
-    status(error.message, true);
-  }
-}
-
-function render() {
-  const list = $('recordings');
-  list.replaceChildren(...recordings.map((rec, index) => {
-    const card = document.createElement('div');
-    card.className = 'recording';
-    const head = document.createElement('div');
-    head.className = 'recording-head';
-    head.innerHTML = `<span class="recording-number">${index + 1}</span><span class="recording-name"></span>`;
-    head.querySelector('.recording-name').textContent = commonName(rec.files);
-    head.querySelector('.recording-name').title = rec.files.length > 1 ? `話者ごとのファイル ${rec.files.length} 本` : rec.files[0].path;
-    const actions = [];
-    if (index > 0) actions.push(['merge', '上の録音とまとめる', () => { recordings[index - 1].files.push(...rec.files); recordings.splice(index, 1); }]);
-    if (rec.files.length > 1) actions.push(['split', '別々の録音に分ける', () => { recordings.splice(index, 1, ...rec.files.map(file => ({files: [file]}))); }]);
-    actions.push(['close', 'この録音を外す', () => { recordings.splice(index, 1); }]);
-    for (const [name, label, action] of actions) {
-      const button = iconButton(document.createElement('button'), name, label);
-      button.onclick = () => { action(); save(); render(); };
-      head.append(button);
-    }
-    const files = document.createElement('div');
-    files.className = 'files';
-    rec.files.forEach((file, fileIndex) => {
-      const row = document.createElement('div');
-      row.className = 'file-row';
-      row.title = file.path;
-      if (rec.files.length > 1) {
-        const speaker = document.createElement('span');
-        speaker.className = 'speaker';
-        speaker.textContent = SPEAKERS[fileIndex] || '?';
-        speaker.title = `話者 ${SPEAKERS[fileIndex]}`;
-        row.append(speaker);
-      }
-      const name = document.createElement('span');
-      name.className = 'file-name';
-      name.textContent = file.name;
-      row.append(name);
-      if (rec.files.length > 1) {
-        const remove = iconButton(document.createElement('button'), 'close', 'このファイルを外す');
-        remove.onclick = () => { rec.files.splice(fileIndex, 1); save(); render(); };
-        row.append(remove);
-      }
-      files.append(row);
-    });
-    card.append(head, files);
-    return card;
-  }));
-  $('emptyRecordings').hidden = recordings.length > 0;
-  list.hidden = recordings.length === 0;
-  $('recCount').textContent = recordings.length ? `${recordings.length}` : '';
-  $('run').disabled = stopped || recordings.length === 0;
-  $('clearRecordings').disabled = recordings.length === 0;
-}
-
-// --- 設定 ---
-function pressed(buttons, test) {
-  for (const button of buttons) button.setAttribute('aria-pressed', String(test(button)));
-}
-
-function showSettings() {
-  // する処理に関わる行だけを出す（data-for にその処理の名前が書いてある）
-  for (const element of document.querySelectorAll('[data-for]')) {
-    const tasks = element.dataset.for.split(' ');
-    const show = tasks.includes(settings.task) || (settings.task === 'corpus' && tasks.includes('denoise') && settings.denoise);
-    element.hidden = !show;
-  }
-  pressed(document.querySelectorAll('[data-task]'), button => button.dataset.task === settings.task);
-  pressed(document.querySelectorAll('[data-method]'), button => button.dataset.method === settings.denoise_method);
-  $('denoise').setAttribute('aria-pressed', String(settings.denoise));
-  pressed(document.querySelectorAll('[data-group]'), button => button.dataset.group === settings.group);
-  pressed(document.querySelectorAll('[data-mode]'), button => button.dataset.mode === settings.recording_mode);
-  pressed(document.querySelectorAll('[data-format]'), button => settings.formats.includes(button.dataset.format));
-  $('bleed').setAttribute('aria-pressed', String(settings.remove_bleed));
-  $('speakers').value = settings.num_speakers || 0;
-  $('context').value = settings.context;
-  $('outputDir').value = settings.output_dir;
-  $('contextButton').classList.toggle('toggle', Boolean(settings.context));
-  $('contextButton').setAttribute('aria-pressed', String(Boolean(settings.context.trim())));
-  if (models.length) $('model').value = settings.model_name;
-}
-
-for (const button of document.querySelectorAll('[data-task]')) {
-  button.onclick = () => { settings.task = button.dataset.task; save(); showSettings(); render(); };
-}
-for (const button of document.querySelectorAll('[data-method]')) {
-  button.onclick = () => { settings.denoise_method = button.dataset.method; save(); showSettings(); };
-}
-$('denoise').onclick = () => { settings.denoise = !settings.denoise; save(); showSettings(); };
-for (const button of document.querySelectorAll('[data-group]')) {
-  button.onclick = () => { settings.group = button.dataset.group; save(); showSettings(); };
-}
-for (const button of document.querySelectorAll('[data-mode]')) {
-  button.onclick = () => { settings.recording_mode = button.dataset.mode; save(); showSettings(); };
-}
-for (const button of document.querySelectorAll('[data-format]')) {
-  button.onclick = () => {
-    const format = button.dataset.format;
-    const next = settings.formats.includes(format) ? settings.formats.filter(item => item !== format) : [...settings.formats, format];
-    if (!next.length) return status('書き出す形式を 1 つ以上選んでください', true);
-    settings.formats = next;
-    save(); showSettings();
-  };
-}
-$('bleed').onclick = () => { settings.remove_bleed = !settings.remove_bleed; save(); showSettings(); };
-$('speakers').onchange = () => { settings.num_speakers = Math.max(0, parseInt($('speakers').value, 10) || 0); save(); showSettings(); };
-$('model').onchange = () => { settings.model_name = $('model').value; save(); };
-$('outputDir').onchange = () => { settings.output_dir = $('outputDir').value.trim(); save(); };
-$('contextButton').onclick = () => $('contextDialog').showModal();
-$('closeContext').onclick = () => $('contextDialog').close();
-$('contextDialog').onclose = () => { settings.context = $('context').value; save(); showSettings(); };
-
-// --- ファイルの追加 ---
-$('pathForm').onsubmit = event => {
-  event.preventDefault();
-  const paths = $('pathInput').value.split(/[\n;]+/).map(text => text.trim()).filter(Boolean);
-  $('pathInput').value = '';
-  addPaths(paths);
+const baseName = path => String(path).split(/[\\/]/).pop();
+const dirName = path => String(path).replace(/[\\/][^\\/]*$/, '');
+const element = (tag, className = '', text = '') => {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text) node.textContent = text;
+  return node;
 };
-$('pathInput').addEventListener('paste', event => {
-  // 複数行を貼りつけたら、そのまま追加する
-  const text = event.clipboardData.getData('text');
-  if (text.includes('\n')) {
-    event.preventDefault();
-    addPaths(text.split(/[\n;]+/).map(line => line.trim()).filter(Boolean));
-  }
-});
+const button = (iconName, label, hint = '', {primary = false, text = label} = {}) => {
+  const node = iconButton(document.createElement('button'), iconName, label, hint, text);
+  node.type = 'button';
+  if (primary) node.classList.add('primary');
+  return node;
+};
+const running = () => job?.status === 'running';
+const currentTask = () => taskById[settings.task];
 
+let message = {text: '', error: false};
+function status(text = '', error = false) {
+  message = {text, error};
+  renderRunbar();
+}
+
+// --- 左の一覧 ---
+function renderNav() {
+  const nav = $('nav');
+  const items = [];
+  for (const task of TASKS) {
+    if (task.group) items.push(element('h2', 'nav-group', task.group));
+    const item = element('button', 'nav-item');
+    item.type = 'button';
+    item.innerHTML = `${icon(task.icon)}<span></span>`;
+    item.querySelector('span').textContent = task.label;
+    if (task.id === settings.task) item.setAttribute('aria-current', 'page');
+    if (running() && job.task === task.id) item.classList.add('busy');
+    item.onclick = () => chooseTask(task.id);
+    items.push(item);
+  }
+  nav.replaceChildren(...items);
+}
+
+function chooseTask(id) {
+  if (id === settings.task) return;
+  if (settings.task === 'editor' && editingDirty && !window.confirm('保存していない直しがあります。ほかの画面に移りますか？')) return;
+  settings.task = id;
+  message = {text: '', error: false};
+  history.replaceState(null, '', '#' + id);
+  save();
+  renderAll();
+  if (id === 'editor') openEditor(inputs.folder);
+}
+
+// --- 入れるもの ---
 async function systemPick(kind, start) {
   try {
-    const result = await request('/api/pick', {body: {kind, start: start ?? (kind === 'folder' ? settings.output_dir || settings.last_dir : settings.last_dir)}});
+    const result = await request('/api/pick', {body: {kind, start: start || settings.last_dir}});
     if (result.unsupported) return null;
     return result.paths || [];
   } catch (error) {
@@ -230,31 +184,677 @@ async function systemPick(kind, start) {
   }
 }
 
-$('pickFiles').onclick = async () => {
-  const paths = await systemPick('files');
-  if (paths === null) openBrowser('files');
-  else addPaths(paths);
+// OS の窓で選ぶ（使えなければ、とらのすけの中の一覧）。選んだパスを onPick に渡す
+async function pickPaths(slot, onPick, start) {
+  const kind = slot.kind === 'folder' ? 'folder' : slot.multiple ? 'files' : 'file';
+  const paths = await systemPick(kind, start);
+  if (paths === null) openBrowser(slot.kind, slot.multiple, onPick, start);
+  else if (paths.length) onPick(paths);
+}
+
+async function addMedia(paths) {
+  try {
+    const found = (await request('/api/check', {body: {paths, kind: 'media'}})).files;
+    const known = new Set(inputs.media.map(file => file.path));
+    const fresh = found.filter(file => file.ok && !known.has(file.path));
+    inputs.media.push(...fresh.map(({path, name}) => ({path, name})));
+    if (fresh.length) settings.last_dir = dirName(fresh[fresh.length - 1].path);
+    const bad = found.filter(file => !file.ok);
+    save(); renderInputs();
+    status(bad.length ? `音声や動画として読めないもの: ${bad.map(file => file.name || file.path).join('、')}` : '', Boolean(bad.length));
+  } catch (error) {
+    status(error.message, true);
+  }
+}
+
+function setPath(key, path) {
+  inputs[key] = path;
+  if (path) settings.last_dir = SLOTS[key].kind === 'folder' ? path : dirName(path);
+  if (key === 'folder') resetAnonymize();
+  save(); renderInputs(); renderCandidates(); renderRunbar();
+}
+
+function slotRow(task, key) {
+  const slot = SLOTS[key];
+  const optional = slot.optional || (key === 'media' && MEDIA_OPTIONAL.has(task.id));
+  const row = element('div', 'field');
+  const label = element('div', 'field-label', slot.label);
+  if (optional) label.append(element('span', 'optional', '任意'));
+  const body = element('div', 'field-body');
+  const hint = key === 'media' ? MEDIA_HINTS[task.id] : slot.hint;
+
+  if (key === 'media') {
+    const list = element('div', 'file-list');
+    if (!inputs.media.length) {
+      list.append(element('p', 'file-empty', 'まだ入っていません'));
+    }
+    const speakerLetters = inputs.media.length > 1 && ['corpus', 'transcribe', 'bleed', 'align'].includes(task.id);
+    inputs.media.forEach((file, index) => {
+      const line = element('div', 'file-row');
+      line.title = file.path;
+      if (speakerLetters) {
+        const speaker = element('span', 'speaker', SPEAKERS[index] || '?');
+        speaker.title = `話者 ${SPEAKERS[index]}`;
+        line.append(speaker);
+      }
+      line.append(element('span', 'file-name', file.name), element('span', 'file-dir', dirName(file.path)));
+      const remove = button('close', 'このファイルを外す', '', {text: ''});
+      remove.classList.add('ghost');
+      remove.onclick = () => { inputs.media.splice(index, 1); save(); renderInputs(); renderRunbar(); };
+      line.append(remove);
+      list.append(line);
+    });
+    const actions = element('div', 'row-actions');
+    const pick = button('addAudio', 'ファイルを選ぶ');
+    pick.onclick = () => pickPaths(slot, addMedia);
+    const browseButton = button('addFolder', '一覧から選ぶ', 'フォルダの中を見て選びます');
+    browseButton.onclick = () => openBrowser('media', true, addMedia);
+    const pathForm = element('form', 'path-row grow');
+    const pathInput = element('input');
+    pathInput.placeholder = 'パスを書いて Enter（フォルダも可。改行や ; で複数）';
+    pathInput.setAttribute('aria-label', '音声・動画のパス');
+    pathInput.autocomplete = 'off';
+    pathForm.append(pathInput);
+    pathForm.onsubmit = event => {
+      event.preventDefault();
+      const paths = pathInput.value.split(/[\n;]+/).map(text => text.trim()).filter(Boolean);
+      pathInput.value = '';
+      if (paths.length) addMedia(paths);
+    };
+    pathInput.addEventListener('paste', event => {
+      const text = event.clipboardData.getData('text');
+      if (text.includes('\n')) {
+        event.preventDefault();
+        addMedia(text.split(/[\n;]+/).map(line => line.trim()).filter(Boolean));
+      }
+    });
+    actions.append(pick, browseButton, pathForm);
+    if (inputs.media.length) {
+      const clear = button('trash', 'すべて外す');
+      clear.classList.add('ghost');
+      clear.onclick = () => { inputs.media = []; save(); renderInputs(); renderRunbar(); };
+      actions.append(clear);
+    }
+    body.append(list, actions);
+  } else {
+    const form = element('form', 'path-row');
+    const input = element('input');
+    input.value = inputs[key] || '';
+    input.placeholder = slot.kind === 'folder' ? 'フォルダのパス' : `${slot.label} のパス`;
+    input.setAttribute('aria-label', slot.label);
+    input.autocomplete = 'off';
+    input.onchange = () => setPath(key, input.value.trim());
+    form.onsubmit = event => { event.preventDefault(); setPath(key, input.value.trim()); };
+    const pick = button(slot.kind === 'folder' ? 'folderOpen' : 'pick', '選ぶ', `${slot.label}を選びます`);
+    pick.onclick = () => pickPaths(slot, paths => setPath(key, paths[0]), inputs[key] ? dirName(inputs[key]) : '');
+    form.append(input, pick);
+    if (inputs[key]) {
+      const clear = button('close', '外す', '', {text: ''});
+      clear.classList.add('ghost');
+      clear.onclick = () => setPath(key, '');
+      form.append(clear);
+    }
+    body.append(form);
+  }
+  if (hint) body.append(element('p', 'hint', hint));
+  row.append(label, body);
+  return row;
+}
+
+function renderInputs() {
+  const task = currentTask();
+  if (task.view) return;
+  $('inputs').replaceChildren(...task.inputs.map(key => slotRow(task, key)));
+}
+
+// --- 設定 ---
+function segmented(key, options, onChange) {
+  const group = element('div', 'segmented');
+  group.setAttribute('role', 'radiogroup');
+  for (const [value, label, hint] of options) {
+    const choice = element('button', '', label);
+    choice.type = 'button';
+    choice.setAttribute('aria-pressed', String(settings[key] === value));
+    if (hint) choice.title = hint;
+    choice.onclick = () => { settings[key] = value; save(); renderSettings(); onChange?.(); };
+    group.append(choice);
+  }
+  return group;
+}
+
+function checkbox(key, label, onChange) {
+  const wrap = element('label', 'check');
+  const input = element('input');
+  input.type = 'checkbox';
+  input.checked = Boolean(settings[key]);
+  input.onchange = () => { settings[key] = input.checked; save(); onChange?.(); };
+  wrap.append(input, element('span', '', label));
+  return wrap;
+}
+
+function multiChoice(key, choices, required) {
+  const group = element('div', 'choices');
+  for (const [value, label, hint] of choices) {
+    const wrap = element('label', 'check');
+    if (hint) wrap.title = hint;
+    const input = element('input');
+    input.type = 'checkbox';
+    input.checked = settings[key].includes(value);
+    input.onchange = () => {
+      const next = input.checked ? [...settings[key], value] : settings[key].filter(item => item !== value);
+      if (required && !next.length) { input.checked = true; status(required, true); return; }
+      settings[key] = next; save(); renderRunbar();
+    };
+    wrap.append(input, element('span', '', label));
+    group.append(wrap);
+  }
+  return group;
+}
+
+// 設定の行。返すのは [ラベル, 中身, 説明]
+const FIELDS = {
+  recording_mode: () => ['録り方', segmented('recording_mode', [
+    ['auto', '自動で判定', '1 つのファイルなら、チャンネルの中身から録り方を判定します'],
+    ['mixed', '全員を 1 本で録った', '混ぜた音声を話者分離します'],
+    ['channels', 'チャンネルごとに 1 人', '1 つのファイルの各チャンネルが 1 人ずつのマイク'],
+  ]), '話者ごとのファイルを 2 本以上入れたときは、いつも「話者ごとのファイル」として処理します。'],
+  remove_bleed: () => ['回り込み', checkbox('remove_bleed', '1 人 1 マイクのとき、ほかの人の声の回り込みを取り除く'),
+    '書き起こしの誤りが減るので、勧めます。'],
+  denoise: () => ['ノイズ', checkbox('denoise', '回り込みを取り除いたあとに、ノイズも取り除く', renderSettings),
+    '書き起こしは良くならないので、既定では行いません。'],
+  model_name: () => {
+    const select = element('select');
+    select.setAttribute('aria-label', '書き起こしのモデル');
+    select.append(...models.map(model => new Option(model.label, model.model_name)));
+    select.value = settings.model_name;
+    select.onchange = () => { settings.model_name = select.value; save(); };
+    return ['書き起こしのモデル', select, ''];
+  },
+  num_speakers: () => {
+    const select = element('select', 'narrow');
+    select.setAttribute('aria-label', '話者の人数');
+    select.append(new Option('自動で推定', '0'), ...Array.from({length: 10}, (_, n) => new Option(`${n + 1} 人`, String(n + 1))));
+    select.value = String(settings.num_speakers || 0);
+    select.onchange = () => { settings.num_speakers = parseInt(select.value, 10) || 0; save(); };
+    return ['話者の人数', select, '全員を 1 本で録ったとき、わかっていれば入れると話者分離が正しくなりやすくなります。'];
+  },
+  context: () => {
+    const area = element('textarea');
+    area.rows = 2;
+    area.value = settings.context;
+    area.placeholder = '例: 歯磨きについての雑談。フッ素、歯間ブラシ、山田先生';
+    area.setAttribute('aria-label', '文脈');
+    area.oninput = () => { settings.context = area.value; save(); };
+    return ['文脈', area, '話題や人名・専門用語を書いておくと、書き起こしの手がかりになります（任意。短く）。'];
+  },
+  formats: () => ['書き出す形式', multiChoice('formats', [
+    ['csv', 'CSV（表）', 'IPU・形態素・単語・モーラ・音素の表'],
+    ['eaf', 'ELAN（EAF）', '音声へのリンクつき。ELAN で開くとすぐ再生できます'],
+  ], '書き出す形式を 1 つ以上選んでください'), 'CSV を選ばなくても、直すときのために出力の中の隠しフォルダ（.tranosuke）に残します。'],
+  export_formats: () => ['書き出す形式', multiChoice('export_formats',
+    Object.entries(exportFormats).map(([name, label]) => [name, label]), '書き出す形式を 1 つ以上選んでください'), ''],
+  denoise_method: () => ['しかた', segmented('denoise_method', [
+    ['auto', '自動で選ぶ', 'GPU・MPS があれば MossFormerGAN、なければ afftdn2'],
+    ['mossformergan', 'MossFormerGAN', '学習したモデル。よく消えて声を崩さないが、GPU か MPS がないと遅い'],
+    ['afftdn2', 'afftdn2（ffmpeg）', 'ffmpeg のフィルタ。CPU でも速いが、定常でない雑音は取れません'],
+  ]), 'MossFormerGAN は上限 12 dB で、GPU・MPS があるときの既定です。'],
+  split_channels: () => ['チャンネル', checkbox('split_channels', '複数チャンネルなら、チャンネルごとの wav も作る'), ''],
+  min_ipu_ms: () => {
+    const input = element('input', 'narrow');
+    input.type = 'number'; input.min = '0'; input.step = '10';
+    input.value = settings.min_ipu_ms;
+    input.setAttribute('aria-label', '短すぎる発話（ミリ秒）');
+    input.onchange = () => { settings.min_ipu_ms = Math.max(0, parseInt(input.value, 10) || 0); save(); };
+    const wrap = element('div', 'inline');
+    wrap.append(input, element('span', 'unit', 'ミリ秒より短い発話を除く'));
+    return ['短すぎる発話', wrap, ''];
+  },
+  all_words: () => ['候補の語', checkbox('all_words', '固有名詞でない語も候補に出す', () => { if (candidates) loadAnonymize(); }), ''],
+  output_dir: () => {
+    const form = element('form', 'path-row');
+    const input = element('input');
+    input.value = settings.output_dir;
+    input.placeholder = '入力と同じフォルダ';
+    input.setAttribute('aria-label', '出力先のフォルダ');
+    input.autocomplete = 'off';
+    input.onchange = () => { settings.output_dir = input.value.trim(); save(); };
+    form.onsubmit = event => { event.preventDefault(); input.onchange(); };
+    const pick = button('folderOpen', '選ぶ', '出力先のフォルダを選びます');
+    pick.onclick = () => pickPaths({kind: 'folder'}, paths => { settings.output_dir = paths[0]; save(); renderSettings(); }, settings.output_dir);
+    form.append(input, pick);
+    const named = currentTask().outputs === 'named';
+    return ['出力先', form, named
+      ? 'この中に「録音の名前」のフォルダを作ります。空なら入力ファイルと同じフォルダの中に作ります。'
+      : '空なら入力ファイルと同じフォルダに書きます。'];
+  },
 };
-$('browseFiles').onclick = () => openBrowser('files');
-$('pickOutput').onclick = async () => {
-  const paths = await systemPick('folder');
-  if (paths === null) openBrowser('folder');
-  else if (paths.length) { settings.output_dir = paths[0]; save(); showSettings(); }
-};
-$('clearRecordings').onclick = () => { recordings = []; save(); render(); };
+
+function renderSettings() {
+  const task = currentTask();
+  if (task.view) return;
+  const keys = task.settings.filter(key => key !== 'denoise_method' || task.id === 'denoise');
+  $('settingsBlock').hidden = keys.length === 0;
+  $('settings').replaceChildren(...keys.map(key => {
+    const [label, control, hint] = FIELDS[key]();
+    const row = element('div', 'field');
+    const body = element('div', 'field-body');
+    body.append(control);
+    if (hint) body.append(element('p', 'hint', hint));
+    row.append(element('div', 'field-label', label), body);
+    return row;
+  }));
+}
+
+// --- 伏せ字: 音声を聞いて区間を決める・候補の語を選ぶ ---
+function resetAnonymize() {
+  candidates = null; chosenWords.clear(); spans = []; activeSpan = -1; lastPlayer = null;
+}
+
+const seconds = value => value === '' || value === null || value === undefined ? NaN : Number(value);
+const formatSeconds = value => (Math.round(value * 100) / 100).toFixed(2);
+
+// 区間の誤り（なければ空）。画面の下の「始めるには…」にも出す
+function spanProblems() {
+  const problems = [];
+  spans.forEach((span, index) => {
+    const start = seconds(span.start), end = seconds(span.end);
+    const longest = Math.max(...(candidates?.audio || []).filter(item => span.targets.has(item.key)).map(item => item.duration), 0);
+    if (!Number.isFinite(start) || !Number.isFinite(end)) problems.push(`区間 ${index + 1} の時刻`);
+    else if (!(start >= 0 && start < end)) problems.push(`区間 ${index + 1} の時刻（終わりを始まりより後に）`);
+    else if (longest && start >= longest) problems.push(`区間 ${index + 1} の時刻（音声は ${formatSeconds(longest)} 秒まで）`);
+    if (!span.targets.size) problems.push(`区間 ${index + 1} のピー音を入れる音声`);
+  });
+  return problems;
+}
+
+function players() {
+  return [...document.querySelectorAll('#players audio')];
+}
+
+function playerFor(key) {
+  return players().find(player => player.dataset.key === key);
+}
+
+// 再生バーで start から end まで聞く（ほかの再生バーは止める）
+function playRange(player, start, end) {
+  if (!player) return;
+  for (const other of players()) if (other !== player) other.pause();
+  player.dataset.stopAt = String(end);
+  player.currentTime = start;
+  player.play().catch(() => {});
+}
+
+function addSpan(start = '', end = '') {
+  spans.push({start, end, targets: new Set((candidates?.audio || []).map(item => item.key))});
+  activeSpan = spans.length - 1;
+  renderSpans(); renderRunbar();
+}
+
+// 再生バーの位置を、選んでいる区間の始まり・終わりにする（区間がなければ足す）
+function takeTime(player, which) {
+  const time = formatSeconds(player.currentTime);
+  if (activeSpan < 0 || !spans[activeSpan]) addSpan();
+  spans[activeSpan][which] = time;
+  if (which === 'start' && seconds(spans[activeSpan].end) <= Number(time)) spans[activeSpan].end = '';
+  renderSpans(); renderRunbar();
+}
+
+function renderPlayers() {
+  const box = $('players');
+  if (!candidates) {
+    delete box.dataset.source;
+    box.replaceChildren(element('p', 'hint', inputs.folder ? '「読み込む」を押すと、作業用フォルダの音声が出ます。' : '先に作業用フォルダを入れてください。'));
+    return;
+  }
+  // 同じ音声なら再生バーを作り直さない（聞いている途中の位置を残す）
+  const source = [candidates.dir, ...candidates.audio.map(item => `${item.key}:${item.name}`)].join('|');
+  if (box.dataset.source === source) return;
+  box.dataset.source = source;
+  const several = candidates.audio.length > 1;
+  const rows = candidates.audio.map(item => {
+    const row = element('div', 'player');
+    const label = element('div', 'player-label');
+    label.append(element('strong', '', item.label), element('span', 'player-name', `${item.name}・${formatSeconds(item.duration)} 秒`));
+    const player = document.createElement('audio');
+    player.controls = true;
+    player.preload = 'metadata';
+    player.dataset.key = item.key;
+    player.src = `/api/anonymize/audio?dir=${encodeURIComponent(candidates.dir)}&key=${encodeURIComponent(item.key)}`;
+    player.onplay = () => { lastPlayer = player; for (const other of players()) if (other !== player) other.pause(); };
+    player.onseeked = () => { lastPlayer = player; };
+    player.ontimeupdate = () => {
+      const stopAt = Number(player.dataset.stopAt);
+      if (stopAt && player.currentTime >= stopAt) { player.pause(); delete player.dataset.stopAt; }
+    };
+    player.onpause = () => { if (player.currentTime < Number(player.dataset.stopAt || 0)) delete player.dataset.stopAt; };
+    const from = button('play', 'ここを始まりに', '再生バーの位置を、選んでいる区間の始まりにします', {text: '始まり'});
+    from.onclick = () => takeTime(player, 'start');
+    const to = button('stop', 'ここを終わりに', '再生バーの位置を、選んでいる区間の終わりにします', {text: '終わり'});
+    to.onclick = () => takeTime(player, 'end');
+    const actions = element('div', 'player-actions');
+    actions.append(from, to);
+    row.append(label, player, actions);
+    return row;
+  });
+  if (several) rows.push(element('p', 'hint', 'マイクごとの音声です。ほかの人のマイクにも声が回り込んでいることがあるので、区間ごとにピー音を入れる音声を選べます。'));
+  box.replaceChildren(...rows);
+}
+
+function renderSpans() {
+  const box = $('spans');
+  $('spansCount').textContent = candidates && spans.length ? `${spans.length} か所` : '';
+  if (!candidates) { box.replaceChildren(); return; }
+  const audio = candidates.audio;
+  const rows = spans.map((span, index) => {
+    const row = element('div', 'span-row' + (index === activeSpan ? ' active' : ''));
+    row.onclick = event => {
+      if (activeSpan === index || event.target.closest('button')) return;
+      activeSpan = index;
+      for (const [other, node] of [...box.querySelectorAll('.span-row')].entries()) node.classList.toggle('active', other === index);
+    };
+    const number = element('span', 'span-number', String(index + 1));
+    const timeInput = which => {
+      const input = element('input', 'span-time');
+      input.type = 'number'; input.min = '0'; input.step = '0.01'; input.inputMode = 'decimal';
+      input.placeholder = which === 'start' ? '始まり' : '終わり';
+      input.setAttribute('aria-label', `区間 ${index + 1} の${which === 'start' ? '始まり' : '終わり'}（秒）`);
+      input.value = span[which];
+      input.oninput = () => { span[which] = input.value; renderRunbar(); };
+      input.onfocus = () => { activeSpan = index; };
+      return input;
+    };
+    const times = element('div', 'span-times');
+    times.append(timeInput('start'), element('span', 'span-dash', '〜'), timeInput('end'), element('span', 'span-unit', '秒'));
+    const targets = element('div', 'span-targets');
+    for (const item of audio) {
+      const wrap = element('label', 'check small');
+      const input = element('input');
+      input.type = 'checkbox';
+      input.checked = span.targets.has(item.key);
+      input.onchange = () => { input.checked ? span.targets.add(item.key) : span.targets.delete(item.key); renderRunbar(); };
+      wrap.append(input, element('span', '', audio.length > 1 ? item.key : item.label));
+      targets.append(wrap);
+    }
+    const listen = button('play', '聞く', 'この区間を、ピー音を入れる最初の音声で聞きます', {text: '聞く'});
+    listen.onclick = () => {
+      const start = seconds(span.start), end = seconds(span.end);
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) { status('区間の始まりと終わりを入れてください', true); return; }
+      const key = audio.find(item => span.targets.has(item.key))?.key ?? audio[0]?.key;
+      playRange(playerFor(key), start, end);
+    };
+    const remove = button('close', '区間を消す', '', {text: ''});
+    remove.onclick = () => {
+      spans.splice(index, 1);
+      activeSpan = Math.min(activeSpan, spans.length - 1);
+      renderSpans(); renderRunbar();
+    };
+    row.append(number, times, targets, listen, remove);
+    return row;
+  });
+  const head = element('div', 'span-head');
+  head.append(element('span', '', ''), element('span', '', '区間（秒）'),
+              element('span', '', audio.length > 1 ? 'ピー音を入れるマイク' : 'ピー音を入れる音声'), element('span', '', ''));
+  const add = button('plus', '区間を足す', '最後に聞いていた再生バーの位置から始まる区間を足します', {text: '区間を足す'});
+  add.onclick = () => addSpan(lastPlayer ? formatSeconds(lastPlayer.currentTime) : '');
+  const foot = element('div', 'span-foot');
+  foot.append(add, element('span', 'hint', '時間で指定した区間は、音声だけをピー音にします（書き起こしは変えません）。'));
+  const warn = candidates.exists
+    ? [element('p', 'hint warn', 'このフォルダにはもう anonymized/ があります。作り直すときは、先にそのフォルダを動かすか消してください。')] : [];
+  box.replaceChildren(...warn, ...(spans.length ? [head, ...rows] : []), foot);
+}
+
+function renderCandidates() {
+  const task = currentTask();
+  $('spansBlock').hidden = $('candidatesBlock').hidden = !task.candidates;
+  if (!task.candidates) return;
+  $('loadCandidates').disabled = !inputs.folder;
+  renderPlayers();
+  renderSpans();
+  const box = $('candidates');
+  $('candidatesCount').textContent = candidates ? `${chosenWords.size} / ${candidates.words.length} 語を選んでいます` : '';
+  if (!candidates) {
+    box.replaceChildren(element('p', 'hint', inputs.folder ? '「読み込む」を押すと、伏せる語の候補が出ます。' : '先に作業用フォルダを入れてください。'));
+    return;
+  }
+  if (!candidates.words.length) {
+    box.replaceChildren(element('p', 'hint', '候補の語はありません。「固有名詞でない語も候補に出す」を選ぶと、全部の語が出ます。'));
+    return;
+  }
+  const rows = candidates.words.map(word => {
+    const line = element('label', 'candidate');
+    const input = element('input');
+    input.type = 'checkbox';
+    input.checked = chosenWords.has(word.key);
+    input.onchange = () => {
+      input.checked ? chosenWords.add(word.key) : chosenWords.delete(word.key);
+      $('candidatesCount').textContent = `${chosenWords.size} / ${candidates.words.length} 語を選んでいます`;
+      renderRunbar();
+    };
+    // 語を言った人のマイク（IPU の ID の最後の文字が話者）。なければ最初の音声で聞く
+    const speaker = word.key.split(':')[0].slice(-1);
+    const listen = button('play', `「${word.text}」を聞く`, '語を言った人のマイクで、前後を少し含めて聞きます', {text: ''});
+    listen.onclick = event => {
+      event.preventDefault();
+      playRange(playerFor(speaker) || players()[0], Math.max(0, word.start - 0.3), word.end + 0.3);
+    };
+    line.append(input, element('span', 'candidate-text', word.text),
+                element('span', 'candidate-time', `${word.start.toFixed(2)}〜${word.end.toFixed(2)} 秒`),
+                element('span', 'candidate-key', word.key), listen);
+    return line;
+  });
+  const note = element('p', 'hint', '選んだ語は、書き起こしを ■ にし、全部の音声でピー音にします。');
+  box.replaceChildren(note, ...rows);
+}
+
+async function loadAnonymize() {
+  $('loadCandidates').disabled = true;
+  status('読み込んでいます…');
+  try {
+    const loaded = await request(`/api/anonymize?dir=${encodeURIComponent(inputs.folder)}&all=${settings.all_words ? 1 : 0}`);
+    const same = candidates && candidates.dir === loaded.dir;
+    // 同じフォルダを読み直したときは、決めた区間と選んだ語（候補に残っているもの）を残す
+    if (!same) { spans = []; activeSpan = -1; lastPlayer = null; }
+    const keys = new Set(loaded.words.map(word => word.key));
+    for (const key of [...chosenWords]) if (!same || !keys.has(key)) chosenWords.delete(key);
+    candidates = loaded;
+    status('');
+  } catch (error) {
+    status(error.message, true);
+  } finally {
+    renderCandidates(); renderRunbar();
+  }
+}
+
+$('loadCandidates').onclick = loadAnonymize;
+
+// --- 始める・進み具合・結果 ---
+const TASK_LABELS = Object.fromEntries(TASKS.map(task => [task.id, task.label]));
+TASK_LABELS.redo = '直した書き起こしの反映';
+const STATUS_LABELS = {done: '終わりました', failed: '失敗しました', cancelled: '中止しました', interrupted: '途中で止まりました'};
+
+function elapsed(from, to) {
+  const seconds = Math.max(0, Math.round(((to ? new Date(to) : new Date()) - new Date(from)) / 1000));
+  return seconds >= 60 ? `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒` : `${seconds} 秒`;
+}
+
+// 始めるのに足りないもの（なければ空）
+function missing(task) {
+  const need = [];
+  for (const key of task.inputs) {
+    if (key === 'media') {
+      const least = MEDIA_OPTIONAL.has(task.id) ? 0 : task.minMedia || 1;
+      if (inputs.media.length < least) need.push(least > 1 ? `${SLOTS.media.label}（${least} 本以上）` : SLOTS.media.label);
+    } else if (!SLOTS[key].optional && !inputs[key]) {
+      need.push(SLOTS[key].label);
+    }
+  }
+  if (task.candidates) {
+    if (!chosenWords.size && !spans.length) need.push('伏せる区間か語');
+    need.push(...spanProblems());
+  }
+  return need;
+}
+
+function payload(task) {
+  const model = models.find(item => item.model_name === settings.model_name);
+  return {
+    task: task.id,
+    inputs: {...inputs, media: inputs.media.map(file => file.path)},
+    settings: {...settings, beam_size: model?.beam_size ?? null, selected: [...chosenWords],
+               spans: spans.map(span => ({start: Number(span.start), end: Number(span.end), targets: [...span.targets]}))},
+  };
+}
+
+async function start() {
+  const task = currentTask();
+  try {
+    job = (await request('/api/job', {body: payload(task)})).job;
+    message = {text: '', error: false};
+  } catch (error) {
+    status(error.message, true);
+  }
+  renderAll();
+}
+
+async function cancelJob() {
+  if (!window.confirm('処理を中止しますか？\n途中までの結果は使えません。')) return;
+  try {
+    job = (await request('/api/job/cancel', {body: {}})).job;
+  } catch (error) {
+    status(error.message, true);
+  }
+  renderAll();
+}
+
+function resultCard() {
+  const card = element('div', 'result');
+  card.dataset.status = job.status;
+  const head = element('div', 'result-head');
+  head.innerHTML = `<span class="result-icon">${icon(job.status === 'done' ? 'check' : job.status === 'failed' ? 'close' : 'stop')}</span>`;
+  head.append(element('strong', '', `${TASK_LABELS[job.task] || job.task}: ${STATUS_LABELS[job.status] || job.status}`));
+  head.append(element('span', 'muted', `${job.name}・${elapsed(job.started, job.finished)}`), element('span', 'spacer'));
+  const close = button('close', '閉じる', '', {text: ''});
+  close.classList.add('ghost');
+  close.onclick = () => { dismissedJob = job.id; renderRunbar(); };
+  head.append(close);
+  card.append(head);
+  if (job.error) {
+    card.append(element('p', 'result-error', job.error));
+    if (job.log) card.append(element('p', 'hint', `くわしい記録: ${job.log}`));
+  }
+  if (job.report?.length) card.append(element('pre', 'report', job.report.join('\n')));
+  if (job.status === 'done' && job.outputs?.length) {
+    const list = element('p', 'outputs');
+    list.textContent = 'できたもの: ' + job.outputs.map(baseName).join('、');
+    list.title = job.outputs.join('\n');
+    card.append(list);
+  }
+  const actions = element('div', 'row-actions');
+  const folder = job.result_dir;
+  if (job.status === 'done' && folder) {
+    const open = button('folderOpen', '結果のフォルダを開く', folder);
+    open.onclick = () => request('/api/reveal', {body: {path: folder}}).catch(error => status(error.message, true));
+    actions.append(open);
+  }
+  if (job.status === 'done' && folder && ['corpus', 'transcribe', 'align', 'normalize', 'redo'].includes(job.task) && settings.task !== 'editor') {
+    const edit = button('edit', '書き起こしを直す', folder);
+    edit.onclick = () => { inputs.folder = folder; save(); chooseTask('editor'); openEditor(folder); };
+    actions.append(edit);
+  }
+  if (actions.childElementCount) card.append(actions);
+  return card;
+}
+
+function renderRunbar() {
+  const bar = $('runbar');
+  const task = currentTask();
+  const parts = [];
+  if (running()) {
+    const progress = element('div', 'running');
+    const line = element('div', 'running-line');
+    line.append(element('span', 'pulse-dot'),
+                element('strong', '', `${TASK_LABELS[job.task] || job.task}: ${job.name}`),
+                element('span', 'muted', `${Math.round((job.progress || 0) * 100)}%　${job.message || ''}`),
+                element('span', 'spacer'),
+                element('span', 'muted', elapsed(job.started)));
+    const cancel = button('stop', '中止', 'この処理を止めます');
+    cancel.onclick = cancelJob;
+    line.append(cancel);
+    const meter = element('div', 'meter');
+    meter.innerHTML = `<i style="width:${Math.round((job.progress || 0) * 100)}%"></i>`;
+    progress.append(line, meter);
+    parts.push(progress);
+  } else if (job && job.id !== dismissedJob && (job.task === task.id || (job.task === 'redo' && task.id === 'editor'))) {
+    parts.push(resultCard());
+  }
+  if (!task.view) {
+    const line = element('div', 'start-line');
+    const need = missing(task);
+    const go = button('play', '処理を始める', '', {primary: true});
+    go.classList.add('start');
+    go.disabled = stopped || running() || need.length > 0;
+    go.onclick = start;
+    const note = element('p', 'note' + (message.error ? ' error' : ''));
+    note.textContent = message.text
+      || (running() ? 'いまの処理が終わるまで、次の処理は始められません。'
+        : need.length ? `始めるには、${need.join('・')}を入れてください。` : '');
+    line.append(go, note);
+    parts.push(line);
+  } else if (message.text) {
+    parts.push(element('p', 'note' + (message.error ? ' error' : ''), message.text));
+  }
+  bar.replaceChildren(...parts);
+  bar.hidden = parts.length === 0;
+}
+
+async function refreshJob() {
+  if (stopped) return;
+  try {
+    const before = job;
+    job = (await request('/api/job')).job;
+    const changed = before?.status !== job?.status || before?.id !== job?.id;
+    if (job && changed && job.status === 'done') useOutputs(job);
+    if (changed) renderNav();
+    // 伏せ字が終わったら、そのフォルダにはもう anonymized/ がある
+    if (job && changed && job.status === 'done' && job.task === 'anonymize' && candidates && job.inputs?.[0] === candidates.dir) {
+      candidates.exists = true;
+      renderCandidates();
+    }
+    renderRunbar();
+    if (job?.task === 'redo' && settings.task === 'editor' && editing && changed && before?.status === 'running' && job.status === 'done') {
+      editorStatus('やり直しが終わりました');
+      loadEditing(editing.dir, {report: false, keepRow: true});
+    }
+  } catch (error) {
+    // サーバが止まったとき
+  }
+}
+
+// できたものを、空いている「入れるもの」に入れておく（続けて次の処理ができるように）
+function useOutputs(done) {
+  let filled = false;
+  for (const path of done.outputs || []) {
+    const name = baseName(path);
+    if (name === 'IPU.csv' && !inputs.ipu) { inputs.ipu = path; filled = true; }
+    if (name === 'word.csv' && !inputs.word) { inputs.word = path; filled = true; }
+  }
+  if (done.result_dir && !inputs.folder && ['corpus', 'transcribe', 'align'].includes(done.task)) { inputs.folder = done.result_dir; filled = true; }
+  if (filled) { save(); renderInputs(); }
+}
 
 // --- 画面の中のファイル一覧 ---
-let browserKind = 'files';
 let browserState = null;
+let browserTarget = {kind: 'media', multiple: true, onPick: null};
 const selected = new Set();
 
-function openBrowser(kind) {
-  browserKind = kind;
+function openBrowser(kind, multiple, onPick, start) {
+  browserTarget = {kind, multiple, onPick};
   selected.clear();
-  iconButton($('browserAdd'), kind === 'folder' ? 'check' : 'plus', kind === 'folder' ? 'このフォルダにする' : '追加');
-  $('browserAll').hidden = kind === 'folder';
+  $('browserTitle').textContent = kind === 'folder' ? 'フォルダを選ぶ' : kind === 'csv' ? '表（CSV）を選ぶ' : '音声・動画を選ぶ';
+  iconButton($('browserAdd'), kind === 'folder' ? 'check' : 'plus', kind === 'folder' ? 'このフォルダにする' : '選ぶ', '', kind === 'folder' ? 'このフォルダにする' : '選ぶ');
+  $('browserAll').hidden = !multiple;
   $('browser').showModal();
-  browse(kind === 'folder' ? settings.output_dir || settings.last_dir : settings.last_dir);
+  browse(start || settings.last_dir);
 }
 
 function formatSize(bytes) {
@@ -262,46 +862,49 @@ function formatSize(bytes) {
 }
 
 function entry(kind, name, extra = '') {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = `entry ${kind}`;
-  button.innerHTML = `<span class="entry-icon">${icon(kind === 'dir' ? 'folder' : 'addAudio')}</span><span class="entry-name"></span><span class="entry-size">${extra}</span>`;
-  button.querySelector('.entry-name').textContent = name;
-  return button;
+  const node = document.createElement('button');
+  node.type = 'button';
+  node.className = `entry ${kind}`;
+  node.innerHTML = `<span class="entry-icon">${icon(kind === 'dir' ? 'folder' : browserTarget.kind === 'csv' ? 'stats' : 'addAudio')}</span><span class="entry-name"></span><span class="entry-size">${extra}</span>`;
+  node.querySelector('.entry-name').textContent = name;
+  return node;
 }
 
 function showBrowserCount() {
-  $('browserCount').textContent = browserKind === 'files' && selected.size ? `${selected.size}` : '';
-  $('browserAdd').disabled = browserKind === 'files' ? selected.size === 0 : !browserState;
+  const files = browserTarget.kind !== 'folder';
+  $('browserCount').textContent = files && selected.size ? `${selected.size} 個を選んでいます` : '';
+  $('browserAdd').disabled = files ? selected.size === 0 : !browserState;
 }
 
 async function browse(path) {
   try {
-    browserState = await request('/api/browse?path=' + encodeURIComponent(path || ''));
+    browserState = await request(`/api/browse?kind=${browserTarget.kind}&path=${encodeURIComponent(path || '')}`);
   } catch (error) {
     status(error.message, true);
-    if (!browserState) browserState = await request('/api/browse');
+    if (!browserState) browserState = await request(`/api/browse?kind=${browserTarget.kind}`);
   }
   $('browserPath').value = browserState.path;
   const join = name => browserState.path.replace(/[\\/]$/, '') + (browserState.path.includes('\\') ? '\\' : '/') + name;
   const items = browserState.directories.map(name => {
-    const button = entry('dir', name);
-    button.onclick = () => browse(join(name));
-    return button;
+    const node = entry('dir', name);
+    node.onclick = () => browse(join(name));
+    return node;
   });
-  if (browserKind === 'files') {
-    for (const file of browserState.files) {
-      const button = entry('file', file.name, formatSize(file.size));
-      button.setAttribute('aria-pressed', String(selected.has(file.path)));
-      button.onclick = () => {
-        selected.has(file.path) ? selected.delete(file.path) : selected.add(file.path);
-        button.setAttribute('aria-pressed', String(selected.has(file.path)));
-        showBrowserCount();
-      };
-      button.ondblclick = () => { selected.add(file.path); $('browserAdd').click(); };
-      items.push(button);
-    }
+  for (const file of browserState.files) {
+    const node = entry('file', file.name, formatSize(file.size));
+    node.setAttribute('aria-pressed', String(selected.has(file.path)));
+    node.dataset.path = file.path;
+    node.onclick = () => {
+      const on = !selected.has(file.path);
+      if (!browserTarget.multiple) selected.clear();
+      on ? selected.add(file.path) : selected.delete(file.path);
+      for (const other of $('browserList').querySelectorAll('.entry.file')) other.setAttribute('aria-pressed', String(selected.has(other.dataset.path)));
+      showBrowserCount();
+    };
+    node.ondblclick = () => { selected.add(file.path); $('browserAdd').click(); };
+    items.push(node);
   }
+  if (!items.length) items.push(element('p', 'hint', 'ここには選べるものがありません'));
   $('browserList').replaceChildren(...items);
   showBrowserCount();
 }
@@ -317,108 +920,14 @@ $('browserAll').onclick = () => {
   browse(browserState.path);
 };
 $('browserAdd').onclick = () => {
-  if (browserKind === 'folder') {
-    settings.output_dir = browserState.path;
-    save(); showSettings();
-  } else {
-    settings.last_dir = browserState.path;
-    addPaths([...selected]);
-  }
+  const picked = browserTarget.kind === 'folder' ? [browserState.path] : [...selected];
+  settings.last_dir = browserState.path;
+  save();
   $('browser').close();
-};
-
-// --- キュー ---
-const JOB_ICONS = {waiting: ['hourglass', '待ち'], running: ['play', '処理中'], done: ['check', '完了'], failed: ['close', '失敗'], interrupted: ['stop', '中断']};
-
-function jobName(job) {
-  if (job.result_dir) return baseName(job.result_dir);
-  if (job.options?.output_dir) return baseName(job.options.output_dir);
-  return commonName(job.inputs.map(path => ({path, name: baseName(path)})));
-}
-
-function renderJobs({jobs, worker}) {
-  $('worker').textContent = worker ? '●' : '';
-  $('worker').title = worker ? `処理しています（プロセス ${worker}）` : '';
-  $('worker').classList.toggle('on', Boolean(worker));
-  const rows = [...jobs].reverse().map(job => {
-    const row = document.createElement('div');
-    row.className = 'job';
-    row.dataset.status = job.status;
-    const [stateIcon, stateLabel] = JOB_ICONS[job.status] || ['help', job.status];
-    row.innerHTML = `<span class="job-state" title="${stateLabel}">${icon(stateIcon)}</span><span class="job-name"></span><span class="job-actions"></span>`;
-    row.querySelector('.job-name').textContent = jobName(job);
-    row.querySelector('.job-name').title = job.inputs.join('\n');
-    const actions = row.querySelector('.job-actions');
-    const folder = job.result_dir || job.options?.output_dir;
-    if (job.status === 'done' && folder) {
-      const open = iconButton(document.createElement('button'), 'folderOpen', '結果のフォルダを開く', folder);
-      open.onclick = () => request('/api/reveal', {body: {path: folder}}).catch(error => status(error.message, true));
-      actions.append(open);
-    }
-    if (job.status === 'done' && folder && (job.task === 'corpus' || job.task === 'redo')) {
-      const edit = iconButton(document.createElement('button'), 'edit', '書き起こしを直す', folder);
-      edit.onclick = () => openEditor(folder);
-      actions.append(edit);
-    }
-    if (job.status === 'failed' || job.status === 'interrupted') {
-      const retry = iconButton(document.createElement('button'), 'retry', 'やり直す');
-      retry.onclick = () => request('/api/jobs/retry', {body: {ids: [job.id]}}).then(refreshJobs).catch(error => status(error.message, true));
-      actions.append(retry);
-    }
-    if (job.status !== 'running') {
-      const remove = iconButton(document.createElement('button'), 'close', '一覧から消す');
-      remove.onclick = () => request('/api/jobs/remove', {body: {ids: [job.id]}}).then(refreshJobs).catch(error => status(error.message, true));
-      actions.append(remove);
-    }
-    if (job.status === 'running' || job.status === 'waiting') {
-      const bar = document.createElement('div');
-      bar.className = 'progress';
-      bar.innerHTML = `<i style="width:${Math.round((job.progress || 0) * 100)}%"></i>`;
-      row.append(bar);
-    }
-    const detail = document.createElement('div');
-    detail.className = 'job-detail';
-    detail.textContent = job.error || job.message || '';
-    if (detail.textContent) row.append(detail);
-    return row;
-  });
-  $('jobs').replaceChildren(...rows);
-}
-
-async function refreshJobs() {
-  if (stopped) return;
-  try {
-    renderJobs(await request('/api/jobs'));
-  } catch (error) {
-    // サーバが止まったとき
-  }
-}
-
-$('clearFinished').onclick = () => request('/api/jobs/clear', {body: {}}).then(refreshJobs).catch(error => status(error.message, true));
-
-$('run').onclick = async () => {
-  $('run').disabled = true;
-  const model = models.find(item => item.model_name === settings.model_name);
-  try {
-    const {added} = await request('/api/jobs', {body: {
-      recordings: recordings.map(rec => rec.files.map(file => file.path)),
-      settings: {...settings, beam_size: model?.beam_size ?? null},
-    }});
-    recordings = [];
-    save(); render();
-    status(`${added.length} 件をキューに入れました`);
-    refreshJobs();
-  } catch (error) {
-    status(error.message, true);
-  } finally {
-    render();
-  }
+  if (picked.length) browserTarget.onPick?.(picked);
 };
 
 // --- 書き起こしの修正（IPU.csv を表で直し、音声で確かめ、解析と書き出しをやり直す）---
-// 書き出す形式のボタンに出す短い札
-const EXPORT_TEXT = {eaf: 'EAF', textgrid: 'TextGrid', ca: 'CA', stats: '統計'};
-
 let editing = null;    // {dir, hidden, rows, formats, context_margin, low_confidence}
 let editingView = [];  // 表に出す順（editing.rows の添え字）
 let editingRow = -1;   // 選んでいる発話（editing.rows の添え字）
@@ -432,10 +941,7 @@ function editorStatus(text = '', error = false) {
 const fixed = value => (typeof value === 'number' ? value.toFixed(3) : '');
 
 function hint(text) {
-  const element = document.createElement('p');
-  element.className = 'detail-hint';
-  element.textContent = text;
-  return element;
+  return element('p', 'detail-hint', text);
 }
 
 function sortView() {
@@ -484,23 +990,29 @@ function cell(index, key, type, label) {
 
 function renderEditor() {
   const table = $('editorTable');
-  $('editorCount').textContent = editing ? `${editing.rows.length}` : '';
-  for (const id of ['editorSave', 'editorRedo', 'editorAdd', 'editorStats', 'editorExportButton']) $(id).disabled = !editing;
-  if (!editing) { table.replaceChildren(); $('editorDetail').replaceChildren(); return; }
+  $('editorCount').textContent = editing ? `${editing.rows.length} 発話` : '';
+  for (const id of ['editorSave', 'editorRedo', 'editorAdd', 'editorExportButton']) $(id).disabled = !editing;
+  $('editorRedo').disabled = !editing || running();
+  if (!editing) {
+    table.replaceChildren(element('p', 'table-empty', '作業用フォルダ（IPU.csv のあるフォルダ）を選んで「読み込む」を押すと、発話が表になります。'));
+    $('editorDetail').replaceChildren();
+    return;
+  }
   const head = document.createElement('div');
   head.className = 'editor-row head';
   head.innerHTML = '<span>話者</span><span>開始（秒）</span><span>終了（秒）</span><span>書き起こし</span><span title="その発話でいちばん低い生成トークン確率">確率</span><span></span>';
   const rows = editingView.map(index => {
     const row = editing.rows[index];
-    const element = document.createElement('div');
-    element.className = 'editor-row';
-    element.dataset.index = index;
-    element.setAttribute('aria-selected', String(index === editingRow));
+    const line = document.createElement('div');
+    line.className = 'editor-row';
+    line.dataset.index = index;
+    line.setAttribute('aria-selected', String(index === editingRow));
     const score = document.createElement('span');
     score.className = 'cell score';
     score.textContent = row.confidence === null ? '' : row.confidence.toFixed(3);
     if (row.confidence !== null && row.confidence < editing.low_confidence) score.classList.add('low');
     const remove = iconButton(document.createElement('button'), 'close', 'この発話を消す');
+    remove.classList.add('ghost');
     remove.onclick = () => {
       editing.rows.splice(index, 1);
       if (editingRow > index) editingRow -= 1;
@@ -508,9 +1020,9 @@ function renderEditor() {
       editingDirty = true;
       sortView(); renderEditor(); renderDetail();
     };
-    element.append(cell(index, 'speaker', 'text', '話者'), cell(index, 'start', 'number', '開始（秒）'),
-                   cell(index, 'end', 'number', '終了（秒）'), cell(index, 'text', 'text', '書き起こし'), score, remove);
-    return element;
+    line.append(cell(index, 'speaker', 'text', '話者'), cell(index, 'start', 'number', '開始（秒）'),
+                cell(index, 'end', 'number', '終了（秒）'), cell(index, 'text', 'text', '書き起こし'), score, remove);
+    return line;
   });
   table.replaceChildren(head, ...rows);
 }
@@ -518,8 +1030,8 @@ function renderEditor() {
 function select(index) {
   if (index === editingRow) return;
   editingRow = index;
-  for (const element of $('editorTable').querySelectorAll('.editor-row[data-index]')) {
-    element.setAttribute('aria-selected', String(Number(element.dataset.index) === index));
+  for (const line of $('editorTable').querySelectorAll('.editor-row[data-index]')) {
+    line.setAttribute('aria-selected', String(Number(line.dataset.index) === index));
   }
   renderDetail();
 }
@@ -554,13 +1066,13 @@ function renderHighlight() {
   if (!scores) return;
   box.replaceChildren(...chars.map((char, position) => {
     const score = scores[position];
-    const element = document.createElement('span');
-    element.textContent = char;
+    const span = document.createElement('span');
+    span.textContent = char;
     if (typeof score === 'number' && score >= 0 && score < editing.low_confidence) {
-      element.className = 'low';
-      element.title = `生成トークン確率 ${score.toFixed(2)}`;
+      span.className = 'low';
+      span.title = `生成トークン確率 ${score.toFixed(2)}`;
     }
-    return element;
+    return span;
   }));
 }
 
@@ -593,12 +1105,9 @@ function renderDetail() {
   const box = $('editorDetail');
   const row = editing && editingRow >= 0 ? editing.rows[editingRow] : null;
   if (!row) { box.replaceChildren(); return; }
-  const title = document.createElement('div');
-  title.className = 'detail-title';
-  title.textContent = `${row.speaker} ${fixed(row.start)} 〜 ${fixed(row.end)} 秒`;
-  const highlight = document.createElement('p');
+  const title = element('div', 'detail-title', `${row.speaker} ${fixed(row.start)} 〜 ${fixed(row.end)} 秒`);
+  const highlight = element('p', 'detail-text');
   highlight.id = 'editorHighlight';
-  highlight.className = 'detail-text';
   box.replaceChildren(
     title,
     hint(`色の付いた文字は、生成トークン確率が ${Math.round(editing.low_confidence * 100)}% 未満です`),
@@ -618,11 +1127,13 @@ async function loadEditing(dir, {report = true, keepRow = false} = {}) {
     const previous = keepRow ? editingRow : -1;
     editing = data;
     editingDirty = false;
-    settings.editing_dir = editing.dir;
+    inputs.folder = editing.dir;
     save();
     $('editorDir').value = editing.dir;
-    editingRow = editing.rows.length ? Math.min(Math.max(previous, 0), editing.rows.length - 1) : -1;
-    sortView(); renderEditor(); renderDetail();
+    sortView();
+    // 開いたときは、いまの並べ方でいちばん上の発話（怪しい順なら、いちばん怪しいもの）を選ぶ
+    editingRow = !editing.rows.length ? -1 : previous >= 0 ? Math.min(previous, editing.rows.length - 1) : editingView[0];
+    renderEditor(); renderDetail();
     if (report) editorStatus(`${editing.rows.length} 件の発話を読み込みました${editing.hidden ? '（隠しフォルダの CSV を出しました）' : ''}`);
   } catch (error) {
     editorStatus(error.message, true);
@@ -630,111 +1141,70 @@ async function loadEditing(dir, {report = true, keepRow = false} = {}) {
 }
 
 function openEditor(dir) {
-  if (!$('editor').open) $('editor').showModal();
-  const target = dir || settings.editing_dir;
+  const target = dir || inputs.folder;
+  $('editorDir').value = target || '';
   if (target && (!editing || editing.dir !== target)) loadEditing(target);
-  else if (!editing) editorStatus('IPU.csv のあるフォルダを選んでください');
+  else if (!editing) editorStatus('');
 }
 
 async function saveEditing(redo) {
   if (!editing) return;
   const buttons = [$('editorSave'), $('editorRedo')];
-  for (const button of buttons) button.disabled = true;
+  for (const node of buttons) node.disabled = true;
   try {
     const result = await request('/api/editing/save', {
       body: {dir: editing.dir, hidden: editing.hidden, rows: editing.rows, redo},
     });
     editingDirty = false;
     const backup = result.backup ? `（元のファイルの控え: ${result.backup}）` : '';
-    editorStatus(`保存しました${backup}${redo ? '。やり直しをキューに入れました' : ''}`);
-    if (redo) refreshJobs();
+    editorStatus(`保存しました${backup}${redo ? '。やり直しを始めました（進み具合は下に出ます）' : ''}`);
+    if (redo) await refreshJob();
     await loadEditing(editing.dir, {report: false, keepRow: true});
   } catch (error) {
     editorStatus(error.message, true);
   } finally {
-    for (const button of buttons) button.disabled = false;
+    renderEditor();
   }
-}
-
-function renderStats(tables) {
-  const body = $('statsBody');
-  if (!tables || !tables.length) {
-    body.replaceChildren(hint('基礎統計量はまだありません。「書き出す」で「統計」を選ぶと作れます'));
-    return;
-  }
-  body.replaceChildren(...tables.flatMap(table => {
-    const title = document.createElement('h3');
-    title.textContent = table.title;
-    const element = document.createElement('table');
-    element.className = 'stats-table';
-    const head = document.createElement('tr');
-    head.append(...table.columns.map(name => {
-      const th = document.createElement('th');
-      th.textContent = name;
-      return th;
-    }));
-    const rows = table.rows.map(values => {
-      const line = document.createElement('tr');
-      line.append(...values.map(value => {
-        const field = document.createElement('td');
-        field.textContent = typeof value === 'number' && !Number.isInteger(value) ? value.toFixed(3) : value;
-        return field;
-      }));
-      return line;
-    });
-    element.append(head, ...rows);
-    return [title, element];
-  }));
 }
 
 function renderExportFormats() {
-  $('exportFormats').replaceChildren(...Object.entries(editing?.formats || {}).map(([name, label]) => {
-    const button = iconButton(document.createElement('button'), 'download', label, '', EXPORT_TEXT[name] || name);
-    button.classList.add('toggle');
-    button.setAttribute('aria-pressed', String(settings.export_formats.includes(name)));
-    button.onclick = () => {
-      settings.export_formats = settings.export_formats.includes(name)
-        ? settings.export_formats.filter(item => item !== name)
-        : [...settings.export_formats, name];
+  $('exportFormats').replaceChildren(...Object.entries(editing?.formats || exportFormats).map(([name, label]) => {
+    const wrap = element('label', 'check');
+    const input = element('input');
+    input.type = 'checkbox';
+    input.checked = settings.export_formats.includes(name);
+    input.onchange = () => {
+      settings.export_formats = input.checked ? [...settings.export_formats, name] : settings.export_formats.filter(item => item !== name);
       save();
-      button.setAttribute('aria-pressed', String(settings.export_formats.includes(name)));
     };
-    return button;
+    wrap.append(input, element('span', '', label));
+    return wrap;
   }));
 }
 
-$('review').onclick = () => openEditor();
-$('closeEditor').onclick = () => {
-  if (editingDirty && !window.confirm('保存していない直しがあります。閉じますか？')) return;
-  $('editor').close();
-};
+// アドレスの # を書き換えたとき（戻る・進むも）は、その処理に移る
+window.addEventListener('hashchange', () => { if (taskById[location.hash.slice(1)]) chooseTask(location.hash.slice(1)); });
 $('editorForm').onsubmit = event => { event.preventDefault(); loadEditing($('editorDir').value); };
-$('editorPick').onclick = async () => {
-  const paths = await systemPick('folder', $('editorDir').value || settings.editing_dir || settings.output_dir);
-  if (paths === null) editorStatus('フォルダのパスを欄に書いて、読み込んでください');
-  else if (paths.length) loadEditing(paths[0]);
-};
-for (const button of document.querySelectorAll('[data-order]')) {
-  button.onclick = () => {
-    settings.order = button.dataset.order;
+$('editorPick').onclick = () => pickPaths({kind: 'folder'}, paths => loadEditing(paths[0]), $('editorDir').value || inputs.folder);
+for (const node of document.querySelectorAll('[data-order]')) {
+  node.onclick = () => {
+    settings.order = node.dataset.order;
     save();
-    pressed(document.querySelectorAll('[data-order]'), item => item.dataset.order === settings.order);
+    for (const other of document.querySelectorAll('[data-order]')) other.setAttribute('aria-pressed', String(other.dataset.order === settings.order));
     if (editing) { sortView(); renderEditor(); }
   };
 }
 $('editorAdd').onclick = () => {
   if (!editing) return;
   const base = editing.rows[editingRow];
-  const start = base && typeof base.end === 'number' ? base.end : 0;
-  editing.rows.push({speaker: base ? base.speaker : 'A', start, end: start + 1, text: '', confidence: null, scores: null});
+  const begin = base && typeof base.end === 'number' ? base.end : 0;
+  editing.rows.push({speaker: base ? base.speaker : 'A', start: begin, end: begin + 1, text: '', confidence: null, scores: null});
   editingRow = editing.rows.length - 1;
   editingDirty = true;
   sortView(); renderEditor(); renderDetail(); scrollToRow(editingRow);
 };
 $('editorSave').onclick = () => saveEditing(false);
 $('editorRedo').onclick = () => saveEditing(true);
-$('editorStats').onclick = () => { renderStats(editing?.stats); $('statsDialog').showModal(); };
-$('closeStats').onclick = () => $('statsDialog').close();
 $('editorExportButton').onclick = () => { renderExportFormats(); $('exportDialog').showModal(); };
 $('closeExport').onclick = () => $('exportDialog').close();
 $('exportRun').onclick = async () => {
@@ -744,7 +1214,6 @@ $('exportRun').onclick = async () => {
     const result = await request('/api/editing/export', {
       body: {dir: editing.dir, hidden: editing.hidden, formats: settings.export_formats},
     });
-    editing.stats = result.stats;
     editorStatus('書き出しました: ' + Object.values(result.written).map(baseName).join('、'));
     $('exportDialog').close();
   } catch (error) {
@@ -754,52 +1223,65 @@ $('exportRun').onclick = async () => {
   }
 };
 
+// --- 画面全体 ---
+function renderAll() {
+  const task = currentTask();
+  renderNav();
+  $('taskView').hidden = Boolean(task.view);
+  $('editorView').hidden = task.view !== 'editor';
+  if (!task.view) {
+    $('taskTitle').textContent = task.label;
+    $('taskLead').textContent = task.lead;
+    renderInputs();
+    renderSettings();
+    renderCandidates();
+  } else {
+    renderEditor();
+  }
+  renderRunbar();
+}
+
 // --- 終了・使い方 ---
 $('shutdown').onclick = async () => {
-  if (!window.confirm('とらのすけを終了しますか？\nキューに入れた処理は、終了したあとも続きます。')) return;
+  const question = running() ? 'とらのすけを終了しますか？\n処理中のものも止まります。' : 'とらのすけを終了しますか？';
+  if (!window.confirm(question)) return;
   try {
     await request('/api/shutdown', {body: {}});
   } catch (error) {
     // 止まる途中で接続が切れても終了している
   }
   stopped = true;
-  document.querySelectorAll('button, input, select, textarea').forEach(element => { element.disabled = true; });
+  document.querySelectorAll('button, input, select, textarea').forEach(node => { node.disabled = true; });
+  job = null;
   status('とらのすけを終了しました。この画面は閉じてかまいません。');
 };
 
-const inline = name => `<span class="inline-icon">${icon(name, 16)}</span>`;
 $('helpBody').innerHTML = `
-<h3>1. 録音を並べる</h3>
+<h3>使い方</h3>
+<ol>
+  <li>左の一覧から、する処理を選びます。</li>
+  <li>「入れるもの」に、音声・動画や CSV、フォルダを入れます。「ファイルを選ぶ」・「一覧から選ぶ」のほか、パスを書いて Enter でも入れられます。</li>
+  <li>「設定」を確かめて、下の「処理を始める」を押します。</li>
+</ol>
+<p>処理は 1 件ずつです。処理中は下に進み具合が出て、中止もできます。処理中も、ほかの画面を見たり書き起こしを直したりできますが、次の処理は始められません。とらのすけを終了すると、処理中のものも止まります。</p>
+<h3>処理のつながり</h3>
+<p>「コーパスを作る」は、書き起こす → 形態素解析 → アラインメント → 書き出す をまとめて行います。1 つずつ行うときは、書き起こしてから「書き起こしを直す」で直し、「形態素解析」・「アラインメント」・「書き出す」と進めます。自分で作った IPU.csv を使うときは、先に「書き起こしを整える」をかけてください。</p>
+<p>処理が終わると、できた IPU.csv・word.csv・作業用フォルダを、空いている「入れるもの」に入れておきます。</p>
+<h3>書き起こしを直す</h3>
 <ul>
-  <li>${inline('addAudio')} ファイルを選ぶ、${inline('addFolder')} フォルダの中を見て選ぶ、または上の欄にパスを書いて ${inline('plus')}（フォルダを書くと中の音声・動画をすべて追加）。</li>
-  <li>話者ごとに別々のマイクで録ったファイルは、1 つの録音にまとめます。${inline('wand')} は名前（例: 会話1_A.wav・会話1_B.wav）でまとめ、${inline('group')} は選んだものをすべて 1 つに、${inline('single')} は 1 ファイルずつ別の録音にします。</li>
-  <li>あとから ${inline('merge')} で上の録音とまとめ、${inline('split')} で分けられます。カードの丸い文字（A・B…）が話者です。</li>
-</ul>
-<h3>2. 設定</h3>
-<ul>
-  <li>する処理: ${inline('corpus')} コーパス作成（書き起こしから書き出しまでひと通り）、${inline('bleed')} 回り込み除去だけ、${inline('noise')} ノイズ除去だけ。あとの 2 つは wav を作るだけなので、音を聞き比べたいときに使います。</li>
-  <li>録り方: ${inline('wand')} 自動、${inline('mixed')} 全員を 1 本で録った、${inline('channels')} 1 つのファイルの各チャンネルが 1 人ずつ。話者ごとのファイルが 2 本以上ある録音は、いつも「話者ごとのファイル」として処理します。</li>
-  <li>${inline('bleed')} 1 人 1 マイクのとき、ほかの人の声の回り込みを取り除きます（書き起こしの誤りが減ります。勧めます）。</li>
-  <li>${inline('noise')} ノイズ除去（空調・サーという音・電源のハムなど、ずっと鳴っている音を小さくする）。GPU か MPS があれば MossFormerGAN（上限 12dB）、なければ ffmpeg の afftdn2 を使います。<b>書き起こしは良くならない</b>ので既定では行いません（2026-12 の比較。F0 や句末の音調を見たいとき、雑音が大きすぎて発話が見つからないときに使います）。回り込み除去のあとにかけます。</li>
-  <li>${inline('people')} 話者の人数（0 は自動）。${inline('note')} 文脈（話題・人名・専門用語）。</li>
-  <li>書き出す形式: CSV（表）と EAF（ELAN）。EAF には音声へのリンクが入るので、ELAN で開くとすぐ再生できます。CSV を選ばなくても、直すときのために出力の中の隠しフォルダ（.tranosuke）に残します。</li>
-  <li>${inline('output')} 出力先。録音ごとに「録音の名前」のフォルダを作ります。空なら入力ファイルと同じフォルダです。</li>
-</ul>
-<h3>3. ${inline('play')} で始める</h3>
-<ul>
-  <li>録音は上から順にキューに入り、1 件ずつ処理されます。とらのすけを閉じても処理は続き、次に開いたときに結果が見られます。</li>
-  <li>${inline('folderOpen')} 結果のフォルダを開く、${inline('edit')} 書き起こしを直す、${inline('retry')} 失敗したものをやり直す、${inline('broom')} 終わったものを一覧から片づける。</li>
-</ul>
-<h3>4. ${inline('edit')} 書き起こしを直す</h3>
-<ul>
-  <li>上の ${inline('edit')}、またはキューの完了したジョブの ${inline('edit')} で開きます。作業用フォルダ（IPU.csv のあるフォルダ）を読み込むと、発話が表になります。</li>
-  <li>話者・開始と終了の時刻・書き起こしを直し、${inline('plus')} で発話を足し、行の ${inline('close')} で消せます。${inline('analyze')} を押すと、書き起こしの怪しい順（生成トークン確率の低い順）に並びます。</li>
-  <li>発話を選ぶと右に出ます: 確率の低い文字の印、その発話の音声、前後 5 秒を含む全話者の音声、前後の発話。</li>
-  <li>${inline('save')} 保存（元の IPU.csv は日時つきの控えを残します）。${inline('retry')} 保存してやり直す（直した発話だけ形態素解析とアラインメントをやり直し、書き出しも作り直します。キューで進みます）。</li>
-  <li>${inline('download')} 書き出す（ELAN・Praat・会話分析の書式・基礎統計量）、${inline('stats')} 基礎統計量を見る。</li>
-  <li>数字や記号は、形態素解析で扱えるように読みへ直して保存します（例: 3時 → 三時）。</li>
+  <li>作業用フォルダ（IPU.csv のあるフォルダ）を読み込むと、発話が表になります。話者・時刻・書き起こしを直し、「発話を足す」や行の × で足し引きします。</li>
+  <li>「怪しい順」で、書き起こしの生成トークン確率の低い発話から並びます。ほかの人の発話と重なって書き起こせず空欄になった発話（確率 0）がいちばん上に来ます。発話を選ぶと、右にその音声と前後の発話が出ます。</li>
   <li>ほかの人の発話にすっぽり入っていて書き起こせなかった区間は、中身が空・確率 0 で並びます。音を聞いて埋めてください。</li>
-</ul>`;
+  <li>「保存する」で IPU.csv に保存し（元のファイルは日時つきの控えを残します）、「保存してやり直す」で直した発話の形態素解析とアラインメント、書き出しを作り直します。</li>
+</ul>
+<h3>伏せ字にする</h3>
+<ul>
+  <li>作業用フォルダを入れて「読み込む」を押すと、音声の再生バーと伏せる語の候補が出ます。</li>
+  <li>音声を聞きながら、再生バーの横の「始まり」「終わり」で、選んでいる区間（枠の付いた行）の時刻を入れます。秒を直接書いてもかまいません。区間は音声だけをピー音にし、書き起こしは変えません。</li>
+  <li>1 人 1 マイクで録った場合は、マイクごとの音声が並びます。ほかの人のマイクにも声が回り込むので、区間ごとに「ピー音を入れるマイク」を選べます（複数可）。</li>
+  <li>候補の語を選ぶと、書き起こしを ■ にし、全部の音声のその語の時刻をピー音にします。</li>
+</ul>
+<p>画面にない細かい設定（最小 IPU 長、音量をそろえる、使う GPU など）は、コマンドラインから使えます（docs/cli.md）。</p>`;
 $('help').onclick = () => $('helpDialog').showModal();
 $('closeHelp').onclick = () => $('helpDialog').close();
 
@@ -809,16 +1291,18 @@ applyIcons();
   try {
     const info = await request('/api/info');
     models = info.models;
-    $('model').replaceChildren(...models.map(model => new Option(model.label, model.model_name)));
+    exportFormats = info.export_formats || {};
     if (!models.some(model => model.model_name === settings.model_name)) settings.model_name = models[0]?.model_name;
     if (info.model_errors?.length) status(info.model_errors.join(' / '), true);
   } catch (error) {
     status(error.message, true);
   }
-  showSettings();
-  pressed(document.querySelectorAll('[data-order]'), button => button.dataset.order === settings.order);
-  renderEditor();
-  render();
-  refreshJobs();
-  setInterval(refreshJobs, 2000);
+  for (const node of document.querySelectorAll('[data-order]')) node.setAttribute('aria-pressed', String(node.dataset.order === settings.order));
+  renderAll();
+  if (currentTask().view === 'editor') openEditor(inputs.folder);
+  await refreshJob();
+  setInterval(() => {
+    refreshJob();
+    if (running()) renderNav();
+  }, 2000);
 })();

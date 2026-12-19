@@ -1,7 +1,7 @@
 """とらのすけをデスクトップアプリとして開く（ローカルのサーバを pywebview の窓に出す。PANDA の desktop.py と同じ作り）。
 
 `tranosuke-app` で起動する（pywebview が要る: uv sync --extra desktop など）。窓を閉じるとサーバも止まり、
-画面の終了ボタンを押すと窓も閉じる。キューのワーカーは別のプロセスなので、閉じたあとも処理を続ける。
+画面の終了ボタンを押すと窓も閉じる。どちらで閉じても、処理中のものは止める。
 """
 import multiprocessing
 import os
@@ -60,7 +60,7 @@ def main() -> None:
             chosen = state["window"].create_file_dialog(dialog, directory=start)
         else:
             dialog = dialogs.OPEN if dialogs else webview.OPEN_DIALOG
-            chosen = state["window"].create_file_dialog(dialog, directory=start, allow_multiple=True)
+            chosen = state["window"].create_file_dialog(dialog, directory=start, allow_multiple=kind == "files")
         return list(chosen or [])
 
     server.native_picker = native_picker
@@ -88,7 +88,8 @@ def main() -> None:
     state["closing"] = True
     if state["server"] is not None:
         threading.Thread(target=state["server"].shutdown, daemon=True).start()
-        thread.join(5)
+        # サーバは止まるときに処理のプロセスも止める（止まるまで最大 10 秒ほど待つ）
+        thread.join(15)
     os._exit(0)
 
 

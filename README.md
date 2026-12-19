@@ -17,8 +17,8 @@ python app.py            # 取ってきたソースのまま動かすとき
 
 GPU で使うときは、PyTorch を環境に合った版で入れてください（例: `pip install torch==2.9.0 torchaudio==2.9.0 --index-url https://download.pytorch.org/whl/cu126`）。
 
-画面で録音を並べて「処理を始める」を押すと、書き起こし、形態素解析、音素・単語アラインメント、書き出しまでまとめて実行します。
-回り込み除去だけ・ノイズ除去だけを選ぶこともできます。できあがった書き起こしは、同じ画面で音声を聞きながら直せます。
+画面で会話の音声や動画を入れて「処理を始める」を押すと、書き起こし、形態素解析、音素・単語アラインメント、書き出しまでまとめて実行します。
+左の一覧から、変換・回り込み除去・ノイズ除去・書き起こし・形態素解析・アラインメント・LUU 作成・書き出し・伏せ字を 1 つずつ行うこともできます。できあがった書き起こしは、同じ画面で音声を聞きながら直せます。
 
 ```mermaid
 flowchart LR
@@ -39,11 +39,11 @@ python -m tranosuke corpus sample/sample.wav --output-dir output
 ## 説明書
 
 - [インストールと初回セットアップ](docs/install.md)
-- [画面の使い方、話者別マイク、書き起こしの修正、キュー](docs/gui.md)
+- [画面の使い方、話者別マイク、書き起こしの修正](docs/gui.md)
 - [コマンドラインの例](docs/cli.md)
 - [Python API](docs/api.md)
 - [出力ファイル、CSV の列、基礎統計量](docs/output.md)
-- [固有名詞の候補を確認し、文字と音声を伏せる](docs/anonymize.md)
+- [固有名詞や指定した区間を、文字と音声で伏せる](docs/anonymize.md)
 - [サンプル音声の中身と作り方](sample/README.md)
 
 ## 注意点

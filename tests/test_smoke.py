@@ -2,7 +2,7 @@
 とらのすけのスモークテスト。
 
     pytest tests                         # 数秒で終わる基本テスト
-    TRANOSUKE_RUN_SLOW=1 pytest tests    # sample.wav でコーパス一括作成まで実行（HFトークンが必要）
+    TRANOSUKE_RUN_SLOW=1 pytest tests    # sample.wav でコーパス一括作成まで実行
 """
 
 import os
@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 import soundfile as sf
 
-from tranosuke.config import get_app_paths, read_user_config
+from tranosuke.config import get_app_paths
 from tranosuke.media import convert_media_to_wavs
 
 
@@ -72,7 +72,6 @@ def test_morphology():
 
 
 @pytest.mark.skipif(os.environ.get("TRANOSUKE_RUN_SLOW") != "1", reason="TRANOSUKE_RUN_SLOW=1 のときだけ実行")
-@pytest.mark.skipif(not read_user_config().get("HUGGINGFACE_ACCESS_TOKEN"), reason="HFトークンが未設定")
 def test_build_corpus(tmp_path):
     from tranosuke.config import initialize_app
     from tranosuke.corpus import build_corpus
@@ -410,77 +409,108 @@ def test_overlapping_speech_is_kept_as_intervals():
     assert not is_covered_by_another_speaker(tail[1], tail)
 
 
-def _use_queue_dir(monkeypatch, tmp_path):
+def _use_job_dir(monkeypatch, tmp_path):
     from types import SimpleNamespace
 
-    import tranosuke.job_queue as job_queue
+    import tranosuke.job as job
 
-    monkeypatch.setattr(job_queue, "get_app_paths", lambda: SimpleNamespace(cache_dir=tmp_path / "cache"))
-    return job_queue
+    monkeypatch.setattr(job, "get_app_paths", lambda: SimpleNamespace(cache_dir=tmp_path / "cache"))
+    monkeypatch.setattr(job, "_process", None)
+    return job
 
 
-def test_job_queue_runs_jobs_in_order(tmp_path, monkeypatch):
-    job_queue = _use_queue_dir(monkeypatch, tmp_path)
+def _write_running_job(job, tmp_path, **extra):
+    record = {"id": "x", "task": "corpus", "name": "talk", "inputs": [str(tmp_path / "talk.wav")], "options": {},
+              "status": "running", "started": job._now(), "finished": None, "progress": 0.0, "message": "",
+              "error": None, "result_dir": None, "pid": None, "log": str(job.job_dir() / "job.log"), **extra}
+    job._write_job(record)
+    return record
+
+
+def test_run_job_file_records_result_and_failure(tmp_path, monkeypatch):
+    job = _use_job_dir(monkeypatch, tmp_path)
+
+    def fake_task(record, progress):
+        progress(0.5, "半分")
+        if record["options"].get("broken"):
+            raise RuntimeError("こわれた")
+        record["result_dir"] = str(tmp_path)
+
+    monkeypatch.setattr(job, "_run_task", fake_task)
+    _write_running_job(job, tmp_path, pid=123)
+    assert job.run_job_file(job._job_path()) == 0
+    done = job._read_job()
+    assert (done["status"], done["progress"], done["result_dir"], done["pid"]) == ("done", 1.0, str(tmp_path), 123)
+    assert done["finished"]
+
+    _write_running_job(job, tmp_path, options={"broken": True})
+    assert job.run_job_file(job._job_path()) == 1
+    failed = job._read_job()
+    assert failed["status"] == "failed" and "こわれた" in failed["error"]
+
+
+def test_dead_job_is_interrupted_and_forgotten(tmp_path, monkeypatch):
+    job = _use_job_dir(monkeypatch, tmp_path)
+    assert job.current_job() is None
+    # 処理のプロセスがいなくなって「処理中」のまま残ったものは「中断」になる
+    _write_running_job(job, tmp_path, pid=999999999)
+    assert job.current_job()["status"] == "interrupted"
+    assert not job.is_running()
+    job.forget_finished_job()
+    assert job.current_job() is None
+
+
+def test_one_job_at_a_time_and_cancel(tmp_path, monkeypatch):
+    import sys
+
+    job = _use_job_dir(monkeypatch, tmp_path)
+    monkeypatch.setattr(job, "CANCEL_GRACE_S", 2.0)
+    monkeypatch.setattr(job, "_command", lambda path: [sys.executable, "-c", "import time; time.sleep(60)"])
     audio = tmp_path / "talk.wav"
     sf.write(audio, [0.0] * 1600, 16000)
 
     with pytest.raises(FileNotFoundError):
-        job_queue.add_job("corpus", str(tmp_path / "missing.wav"))
+        job.start_job("corpus", [str(tmp_path / "missing.wav")])
     with pytest.raises(ValueError):
-        job_queue.add_job("unknown", str(audio))
-    ids = [job_queue.add_job("corpus", str(audio), {"model_name": f"m{i}"})["id"] for i in range(3)]
-    assert [job["id"] for job in job_queue.list_jobs()] == ids
-
-    handled = []
-
-    def fake_run(job):
-        handled.append(job["options"]["model_name"])
-        if job["options"]["model_name"] == "m1":
-            raise RuntimeError("こわれた")
-        job["result_dir"] = str(tmp_path)
-
-    monkeypatch.setattr(job_queue, "_run_job", fake_run)
-    assert job_queue.run_queue() == 3
-    # 1 件失敗しても次へ進む
-    assert handled == ["m0", "m1", "m2"]
-    statuses = {job["id"]: job["status"] for job in job_queue.list_jobs()}
-    assert [statuses[i] for i in ids] == ["done", "failed", "done"]
-    failed = job_queue.read_job(ids[1])
-    assert "こわれた" in failed["error"]
-    assert "RuntimeError" in Path(failed["log"]).read_text(encoding="utf-8")
-    assert job_queue.worker_pid() is None  # ロックは外れている
-
-    job_queue.retry_job(ids[1])
-    assert job_queue.read_job(ids[1])["status"] == "waiting"
+        job.start_job("nothing", [str(audio)])
+    started = job.start_job("corpus", [str(audio)], name="talk")
+    assert started["status"] == "running" and started["pid"] and job.is_running()
+    # 処理中は次を始められない
     with pytest.raises(ValueError):
-        job_queue.retry_job(ids[0])
-    assert job_queue.clear_finished() == 2
-    job_queue.remove_job(ids[1])
-    assert job_queue.list_jobs() == []
+        job.start_job("denoise", [str(audio)])
+    pid = started["pid"]
+    cancelled = job.cancel_job()
+    assert cancelled["status"] == "cancelled"
+    assert not job._process_alive(pid)
+    assert job.cancel_job() is None  # もう止まっている
+    # 止めたあとは次を始められる
+    again = job.start_job("denoise", [str(audio)])
+    assert again["task"] == "denoise"
+    job.cancel_job()
 
 
-def test_job_queue_lock_and_interrupted_jobs(tmp_path, monkeypatch):
-    import os
+@pytest.mark.skipif(not get_app_paths().unidic_dir.exists(), reason="UniDic-CSJ が未ダウンロード")
+def test_job_runs_in_a_child_process(tmp_path, monkeypatch):
+    """本物の子のプロセス（python -m tranosuke.job）で動かし、失敗が記録に残ることを確かめる。"""
+    import time
 
-    job_queue = _use_queue_dir(monkeypatch, tmp_path)
+    job = _use_job_dir(monkeypatch, tmp_path)
     audio = tmp_path / "talk.wav"
     sf.write(audio, [0.0] * 1600, 16000)
-    job = job_queue.add_job("transcribe", str(audio))
-    # ワーカーが落ちて「処理中」のまま残ったジョブは、次の起動で「中断」になる
-    stuck = job_queue.read_job(job["id"])
-    stuck["status"] = "running"
-    job_queue._write_job(stuck)
-    # 動いていないプロセスのロックは無視する
-    job_queue._lock_path().write_text("999999999")
-    assert job_queue.worker_pid() is None
-    monkeypatch.setattr(job_queue, "_run_job", lambda job: None)
-    assert job_queue.run_queue() == 0
-    assert job_queue.read_job(job["id"])["status"] == "interrupted"
-    # 動いているワーカーがあれば、2 つ目は何もしない
-    job_queue._lock_path().write_text(str(os.getpid()))
-    job_queue.retry_job(job["id"])
-    assert job_queue.run_queue() == 0
-    assert job_queue.read_job(job["id"])["status"] == "waiting"
+    # 回り込みの除去は 2 本以上のマイクが要るので、1 本だと子のプロセスの中で失敗する
+    job._write_job({"id": "x", "task": "bleed", "name": "talk", "inputs": [str(audio)],
+                    "options": {"output_dir": str(tmp_path / "out")}, "status": "running", "started": job._now(),
+                    "finished": None, "progress": 0.0, "message": "", "error": None, "result_dir": None,
+                    "pid": None, "log": str(tmp_path / "job.log")})
+    import subprocess
+    import sys
+
+    code = subprocess.run([sys.executable, "-m", "tranosuke.job", str(job._job_path())],
+                          capture_output=True, text=True, timeout=300).returncode
+    record = job._read_job()
+    assert code == 1
+    assert record["status"] == "failed" and record["finished"]
+    assert record["error"]
 
 
 def test_context_is_passed_to_asr(tmp_path):
@@ -631,16 +661,13 @@ def test_luu_cli_reads_alignment_word_mapping(tmp_path):
     assert pd.read_csv(tmp_path / "word2luu.csv")["IPUID"].tolist() == ["000100A"]
 
 
-def test_stats_tables_for_the_app(tmp_path):
-    """画面に出す基礎統計量の表が、見出しを日本語にして返ること。"""
-    from tranosuke.web.server import read_stats
+def test_app_does_not_offer_stats():
+    """基礎統計量は画面の書き出しの形式に出さない（CLI からは作れる）。"""
+    from tranosuke.export import EXPORT_FORMATS
+    from tranosuke.web.server import ui_export_formats
 
-    pd.DataFrame({"n_ipus": [2]}).to_csv(tmp_path / "stats_summary.csv", index=False, encoding="utf-8_sig")
-    tables = read_stats(tmp_path)
-    assert len(tables) == 1
-    assert tables[0]["title"] == "会話全体"
-    assert tables[0]["columns"] == ["IPU の数"]
-    assert tables[0]["rows"] == [[2]]
+    assert "stats" in EXPORT_FORMATS
+    assert "stats" not in ui_export_formats() and "eaf" in ui_export_formats()
 
 
 def test_diarizen_base_model_specifications():

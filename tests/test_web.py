@@ -54,22 +54,77 @@ def test_job_options():
         server.job_options({"formats": []})
 
 
-def test_add_recordings_makes_one_job_per_recording(tmp_path, monkeypatch):
-    import tranosuke.job_queue as job_queue
+def _capture_jobs(monkeypatch) -> list:
+    import tranosuke.job as job
 
-    monkeypatch.setattr(job_queue, "queue_dir", lambda: _queue(tmp_path / "queue"))
-    monkeypatch.setattr(job_queue, "start_worker", lambda: 0)
+    started = []
+    monkeypatch.setattr(job, "start_job", lambda task, inputs, options=None, name="": started.append(
+        (task, [Path(p).name for p in inputs], options or {}, name)) or {"task": task})
+    return started
+
+
+def test_start_task_makes_one_corpus_job(tmp_path, monkeypatch):
+    started = _capture_jobs(monkeypatch)
     for name in ("talk_A.wav", "talk_B.wav", "solo.wav"):
         (tmp_path / name).write_bytes(b"")
-    jobs = server.add_recordings(
-        [[str(tmp_path / "talk_A.wav"), str(tmp_path / "talk_B.wav")], [str(tmp_path / "solo.wav")]],
-        {"output_dir": str(tmp_path / "out"), "formats": ["csv", "eaf"]},
-    )
-    assert [Path(job["options"]["output_dir"]).name for job in jobs] == ["talk", "solo"]
+    settings = {"output_dir": str(tmp_path / "out"), "formats": ["csv", "eaf"]}
+    server.start_task("corpus", {"media": [str(tmp_path / "talk_A.wav"), str(tmp_path / "talk_B.wav")]}, settings)
+    server.start_task("corpus", {"media": [str(tmp_path / "solo.wav")]}, settings)
+    assert [(task, name, Path(options["output_dir"]).name) for task, _, options, name in started] == [
+        ("corpus", "talk", "talk"), ("corpus", "solo", "solo")]
     # 話者ごとのファイルが 2 本以上なら、録り方はいつも「話者ごとのファイル」
-    assert [job["options"]["recording_mode"] for job in jobs] == ["files", "auto"]
+    assert [options["recording_mode"] for _, _, options, _ in started] == ["files", "auto"]
     with pytest.raises(ValueError):
-        server.add_recordings([[str(tmp_path / "missing.wav")]], {})
+        server.start_task("corpus", {"media": [str(tmp_path / "missing.wav")]}, {})
+    with pytest.raises(ValueError):
+        server.start_task("corpus", {"media": []}, {})
+    with pytest.raises(ValueError):  # 回り込みの除去は 2 本以上
+        server.start_task("bleed", {"media": [str(tmp_path / "solo.wav")]}, {})
+    with pytest.raises(ValueError):
+        server.start_task("nothing", {}, {})
+
+
+def test_start_task_runs_each_step_alone(tmp_path, monkeypatch):
+    started = _capture_jobs(monkeypatch)
+    for name in ("IPU.csv", "morpheme.csv", "word.csv", "talk.wav"):
+        (tmp_path / name).write_text("x")
+    ipu, wav = str(tmp_path / "IPU.csv"), str(tmp_path / "talk.wav")
+    server.start_task("morph", {"ipu": [ipu]}, {})
+    server.start_task("align", {"ipu": [ipu], "media": [wav]}, {})
+    server.start_task("align", {"ipu": [ipu], "morpheme": [str(tmp_path / "morpheme.csv")], "media": [wav]}, {})
+    server.start_task("luu", {"word": [str(tmp_path / "word.csv")]}, {})
+    server.start_task("export", {"folder": [str(tmp_path)]}, {"export_formats": ["eaf", "nope"]})
+    server.start_task("anonymize", {"folder": [str(tmp_path)]}, {"selected": ["k1"]})
+    server.start_task("anonymize", {"folder": [str(tmp_path)]},
+                      {"selected": [], "spans": [{"start": 1, "end": 2, "targets": ["B"]}]})
+    assert [task for task, *_ in started] == ["morph", "align", "align", "luu", "export", "anonymize", "anonymize"]
+    assert started[6][2]["spans"] == [{"start": 1, "end": 2, "targets": ["B"]}]
+    assert started[1][2]["morpheme"] is None and started[1][2]["audio"] == [wav]
+    assert started[2][2]["morpheme"].endswith("morpheme.csv")
+    assert started[4][2]["formats"] == ["eaf"]
+    assert started[5][2]["selected"] == ["k1"]
+    with pytest.raises(ValueError):  # 音声のないアラインメント
+        server.start_task("align", {"ipu": [ipu]}, {})
+    with pytest.raises(ValueError):
+        server.start_task("export", {"folder": [str(tmp_path)]}, {"export_formats": []})
+    with pytest.raises(ValueError):
+        server.start_task("anonymize", {"folder": [str(tmp_path)]}, {"selected": []})
+
+
+def test_browse_lists_by_kind(tmp_path):
+    (tmp_path / "sub").mkdir()
+    for name in ("a.wav", "IPU.csv", "note.txt"):
+        (tmp_path / name).write_text("x")
+
+    def files(kind):
+        listed = server.browse(str(tmp_path), kind)
+        assert listed["directories"] == ["sub"]
+        return [f["name"] for f in listed["files"]]
+
+    assert files("media") == ["a.wav"]
+    assert files("csv") == ["IPU.csv"]
+    assert files("folder") == []
+    assert [i["ok"] for i in server.check_paths([str(tmp_path / "IPU.csv")], "csv")] == [True]
 
 
 def _work_dir(tmp_path: Path) -> Path:
@@ -164,19 +219,18 @@ def test_clip_wav_cuts_the_chosen_interval(tmp_path):
         server.clip_wav({**query, "start": ["9"], "end": ["8"]})
 
 
-def test_queue_knows_the_redo_task():
-    from tranosuke.job_queue import JOB_TASKS
+def test_job_knows_the_redo_task():
+    from tranosuke.job import JOB_TASKS
 
     assert "redo" in JOB_TASKS
 
 
-def _queue(path: Path) -> Path:
-    (path / "jobs").mkdir(parents=True, exist_ok=True)
-    (path / "logs").mkdir(parents=True, exist_ok=True)
-    return path
+def test_server_serves_page_and_stops(tmp_path, monkeypatch):
+    from types import SimpleNamespace
 
+    import tranosuke.job as job
 
-def test_server_serves_page_and_stops(monkeypatch):
+    monkeypatch.setattr(job, "get_app_paths", lambda: SimpleNamespace(cache_dir=tmp_path))
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     monkeypatch.setenv("no_proxy", "127.0.0.1")
     ready = threading.Event()
@@ -191,9 +245,20 @@ def test_server_serves_page_and_stops(monkeypatch):
     assert ready.wait(10)
     base = f"http://127.0.0.1:{holder['port']}"
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    for name in ("/", "/app.js", "/icons.js", "/style.css", "/tranosuke-icon.png"):
+    for name in ("/", "/app.js", "/icons.js", "/style.css", "/tranosuke-icon.png", "/tranosuke-favicon.png"):
         assert opener.open(base + name).status == 200
+    assert json.loads(opener.open(base + "/api/job").read()) == {"job": None}
     request = urllib.request.Request(base + "/api/shutdown", data=b"{}", headers={"Content-Type": "application/json"})
     assert json.loads(opener.open(request).read()) == {"stopping": True}
     thread.join(5)
     assert not thread.is_alive()
+
+
+def test_byte_range_for_audio_seeking():
+    assert server._byte_range(None, 100) is None
+    assert server._byte_range("bytes=0-", 100) == (0, 99)
+    assert server._byte_range("bytes=10-19", 100) == (10, 19)
+    assert server._byte_range("bytes=90-200", 100) == (90, 99)
+    assert server._byte_range("bytes=-10", 100) == (90, 99)
+    with pytest.raises(ValueError):
+        server._byte_range("bytes=100-", 100)

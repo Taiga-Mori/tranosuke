@@ -57,6 +57,50 @@ def test_anonymization_masks_all_microphones_and_preserves_source(tmp_path, monk
         assert np.max(np.abs(copy[16000:32000])) < 0.21
 
 
+def _two_microphones(tmp_path):
+    frame = pd.DataFrame([["original", "A", "IPU_A", "001000A", 1.0, 2.0, "東京へ"]], columns=IPU_COLUMNS)
+    frame.to_csv(tmp_path / "IPU.csv", index=False)
+    wavs = [tmp_path / "a.wav", tmp_path / "b.wav"]
+    for wav in wavs:
+        sf.write(wav, np.full(80000, 0.4), 16000)
+    (tmp_path / "recording.json").write_text(json.dumps({"speakers": dict(zip("AB", map(str, wavs)))}))
+    return wavs
+
+
+def test_anonymization_bleeps_spans_only_on_chosen_microphones(tmp_path):
+    from tranosuke.anonymize import audio_sources
+
+    wavs = _two_microphones(tmp_path)
+    assert [key for key, _, _ in audio_sources(tmp_path)] == ["A", "B"]
+    # 3〜4 秒は B のマイクだけ、0.5〜1 秒は両方（語の候補は読まない。書き起こしはそのまま）
+    output = anonymize(tmp_path, spans=[{"start": 3, "end": 4, "targets": ["B"]}, (0.5, 1.0, None)])
+    assert pd.read_csv(output / "IPU.csv").at[0, "IPU"] == "東京へ"
+    a, _ = sf.read(output / "recording_1.wav")
+    b, _ = sf.read(output / "recording_2.wav")
+    source, _ = sf.read(wavs[0])
+    np.testing.assert_array_equal(a[16000:], source[16000:])  # A は 3〜4 秒を変えない
+    assert np.max(np.abs(a[8000:16000])) < 0.21               # 両方に入れた区間
+    assert np.max(np.abs(b[48000:64000])) < 0.21              # B だけの区間（余白は足さない）
+    np.testing.assert_array_equal(b[40000:48000], source[40000:48000])
+    np.testing.assert_array_equal(b[64000:], source[64000:])
+
+
+def test_anonymization_refuses_bad_spans(tmp_path):
+    import pytest
+
+    from tranosuke.anonymize import parse_span
+
+    _two_microphones(tmp_path)
+    for spans in ([], [(2, 1, None)], [(1, 2, [])], [(1, 2, ["C"])], [(9, 10, None)]):
+        with pytest.raises(ValueError):
+            anonymize(tmp_path, spans=spans)
+    assert not (tmp_path / "anonymized").exists()
+    assert parse_span("12.3-13.1") == (12.3, 13.1, None)
+    assert parse_span("1-2:A, B") == (1.0, 2.0, ["A", "B"])
+    with pytest.raises(ValueError):
+        parse_span("12.3")
+
+
 def test_conversation_context_uses_mixed_audio_and_chronological_edits(tmp_path):
     from tranosuke.editing import context_audio, context_ipus, ipu_audio
 

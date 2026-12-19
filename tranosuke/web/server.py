@@ -1,7 +1,8 @@
 """とらのすけの画面（ブラウザで開くローカルのサーバ）。
 
 PANDA・CAMO・EAGLE と同じ作り: Python 標準の HTTP サーバが static/ の画面と API を出し、重い処理は
-キュー（tranosuke.job_queue）のワーカープロセスが 1 件ずつ行う。サーバは既定で 127.0.0.1 だけで待ち受ける。
+別のプロセス（tranosuke.job）が 1 件ずつ行う。処理中は次の処理を始められず、とらのすけを終了すると処理も止める。
+サーバは既定で 127.0.0.1 だけで待ち受ける。
 
 書き起こしの修正（IPU.csv を表で直し、音声で確かめ、形態素解析・アラインメント・書き出しをやり直す）も
 この画面に入っている（/api/editing・/api/clip・/api/editing/save・/api/editing/export）。
@@ -25,28 +26,44 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 STATIC = Path(__file__).resolve().parent / "static"
-STATIC_FILES = {"index.html", "app.js", "icons.js", "style.css", "tranosuke-icon.png"}
+STATIC_FILES = {"index.html", "app.js", "icons.js", "style.css", "tranosuke-icon.png",
+                "tranosuke-favicon.png"}
 # 一覧に出すメディアファイルの拡張子（ffmpeg で読めるもの）
 MEDIA_SUFFIXES = {
     ".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wma", ".aif", ".aiff",
     ".mp4", ".m4v", ".mov", ".mkv", ".avi", ".webm", ".mts", ".mpg", ".mpeg",
 }
+# 一覧で選べる表のファイル（IPU.csv・morpheme.csv・word.csv など）
+TABLE_SUFFIXES = {".csv"}
 # 画面で選べる書き出しの形式（CSV は作業用のデータそのもの）
 OUTPUT_FORMATS = ("csv", "eaf")
-# 画面で選べる処理（キューの仕事の種類。tranosuke.job_queue.JOB_TASKS の一部）
-TASKS = ("corpus", "bleed", "denoise")
+
+
+def ui_export_formats() -> dict:
+    """画面で選べる書き出しの形式（基礎統計量は画面では扱わない。CLI からは作れる）。"""
+    from tranosuke.export import EXPORT_FORMATS
+
+    return {name: label for name, label in EXPORT_FORMATS.items() if name != "stats"}
+# 画面で選べる処理（tranosuke.job.JOB_TASKS のうち、直した書き起こしの反映 redo 以外）
+TASKS = ("corpus", "convert", "bleed", "denoise", "transcribe", "normalize", "morph", "align", "luu", "export",
+         "anonymize", "check_model")
 
 # デスクトップアプリ（pywebview）では、OS のファイル選択の窓をこれで開く（desktop.py が設定する）。
 # 引数は (選ぶもの "files" か "folder", 最初に開くフォルダ)、戻り値は選んだパスのリスト（取り消しなら空）。
 native_picker: Callable[[str, str], list[str]] | None = None
 
 
-def _media_files(folder: Path) -> list[Path]:
-    return sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in MEDIA_SUFFIXES and not p.name.startswith("."))
+def _suffixes(kind: str) -> set[str]:
+    return TABLE_SUFFIXES if kind == "csv" else MEDIA_SUFFIXES
 
 
-def browse(path: str | None) -> dict:
-    """画面の中のファイル一覧に出すもの: フォルダとメディアファイル。"""
+def _media_files(folder: Path, kind: str = "media") -> list[Path]:
+    suffixes = _suffixes(kind)
+    return sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in suffixes and not p.name.startswith("."))
+
+
+def browse(path: str | None, kind: str = "media") -> dict:
+    """画面の中のファイル一覧に出すもの: フォルダと、kind（media: 音声・動画、csv: 表）のファイル。"""
     folder = Path(path or Path.home()).expanduser()
     if folder.is_file():
         folder = folder.parent
@@ -59,12 +76,14 @@ def browse(path: str | None) -> dict:
         "parent": str(folder.parent),
         "home": str(Path.home()),
         "directories": sorted(item.name for item in entries if item.is_dir()),
-        "files": [{"name": p.name, "path": str(p), "size": p.stat().st_size} for p in _media_files(folder)],
+        "files": [] if kind == "folder" else
+        [{"name": p.name, "path": str(p), "size": p.stat().st_size} for p in _media_files(folder, kind)],
     }
 
 
-def check_paths(paths: list[str]) -> list[dict]:
-    """書き込まれたパスを確かめる。フォルダならその中のメディアファイルに広げる。"""
+def check_paths(paths: list[str], kind: str = "media") -> list[dict]:
+    """書き込まれたパスを確かめる。フォルダならその中のファイル（kind の種類）に広げる。"""
+    suffixes = _suffixes(kind)
     found = []
     for raw in paths:
         text = str(raw).strip().strip('"').strip("'")
@@ -72,10 +91,10 @@ def check_paths(paths: list[str]) -> list[dict]:
             continue
         path = Path(text).expanduser()
         if path.is_dir():
-            found += [{"path": str(p.resolve()), "name": p.name, "ok": True} for p in _media_files(path)]
+            found += [{"path": str(p.resolve()), "name": p.name, "ok": True} for p in _media_files(path, kind)]
         else:
             found.append({"path": str(path.resolve()) if path.exists() else text, "name": path.name,
-                          "ok": path.is_file() and path.suffix.lower() in MEDIA_SUFFIXES})
+                          "ok": path.is_file() and path.suffix.lower() in suffixes})
     return found
 
 
@@ -85,6 +104,9 @@ def _system_picker(kind: str, start: str) -> list[str] | None:
         if kind == "folder":
             script = ['on run argv', 'set chosen to choose folder default location (POSIX file (item 1 of argv))',
                       'return POSIX path of chosen', 'end run']
+        elif kind == "file":
+            script = ['on run argv', 'set chosen to choose file default location (POSIX file (item 1 of argv))',
+                      'return POSIX path of chosen', 'end run']
         else:
             script = ['on run argv',
                       'set chosen to choose file default location (POSIX file (item 1 of argv)) with multiple selections allowed',
@@ -93,7 +115,7 @@ def _system_picker(kind: str, start: str) -> list[str] | None:
         command = ["osascript"] + [part for line in script for part in ("-e", line)] + [start]
     elif sys.platform.startswith("linux") and shutil.which("zenity") and os.environ.get("DISPLAY"):
         command = ["zenity", "--file-selection", f"--filename={start.rstrip('/')}/", "--separator=\n"]
-        command += ["--directory"] if kind == "folder" else ["--multiple"]
+        command += ["--directory"] if kind == "folder" else ["--multiple"] if kind == "files" else []
     else:
         return None
     result = subprocess.run(command, capture_output=True, text=True)
@@ -136,8 +158,8 @@ def app_info() -> dict:
     from tranosuke.denoise import select_method
 
     return {"models": models, "model_errors": errors, "recording_modes": RECORDING_MODES,
-            "formats": OUTPUT_FORMATS, "tasks": TASKS, "denoise_method": select_method(),
-            "home": str(Path.home())}
+            "formats": OUTPUT_FORMATS, "export_formats": ui_export_formats(), "tasks": TASKS,
+            "denoise_method": select_method(), "home": str(Path.home())}
 
 
 # --- 書き起こしの修正（IPU.csv を表で直し、解析と書き出しをやり直す）---
@@ -172,24 +194,6 @@ def work_dir(path: str | None, restore: bool = False) -> tuple[Path, bool]:
     return folder, hidden
 
 
-def read_stats(folder: Path) -> list[dict]:
-    """基礎統計量（stats_speakers.csv・stats_summary.csv）を、見出しを日本語にして返す。"""
-    import pandas as pd
-
-    from tranosuke.stats import SPEAKER_COLUMNS, SUMMARY_COLUMNS
-
-    tables = []
-    for file_name, columns, title in (("stats_speakers.csv", SPEAKER_COLUMNS, "話者ごと"),
-                                      ("stats_summary.csv", SUMMARY_COLUMNS, "会話全体")):
-        path = folder / file_name
-        if not path.is_file():
-            continue
-        table = pd.read_csv(path, encoding="utf-8_sig")
-        rows = [["" if pd.isna(value) else value for value in row] for row in table.itertuples(index=False)]
-        tables.append({"title": title, "columns": [columns.get(name, name) for name in table.columns], "rows": rows})
-    return tables
-
-
 def _number(value) -> float | None:
     try:
         number = float(value)
@@ -201,7 +205,6 @@ def _number(value) -> float | None:
 def editing_table(path: str | None) -> dict:
     """直すための表。1 行が 1 つの IPU で、文字ごとの生成トークン確率も付ける。"""
     from tranosuke.editing import CONTEXT_MARGIN_S, load_ipus
-    from tranosuke.export import EXPORT_FORMATS
 
     folder, hidden = work_dir(path, restore=True)
     rows = []
@@ -218,12 +221,12 @@ def editing_table(path: str | None) -> dict:
             "confidence": _number(item.get("confidence")),
             "scores": scores if isinstance(scores, list) else None,
         })
-    return {"dir": str(folder), "hidden": hidden, "rows": rows, "stats": read_stats(folder),
-            "formats": EXPORT_FORMATS, "context_margin": CONTEXT_MARGIN_S, "low_confidence": LOW_CONFIDENCE}
+    return {"dir": str(folder), "hidden": hidden, "rows": rows,
+            "formats": ui_export_formats(), "context_margin": CONTEXT_MARGIN_S, "low_confidence": LOW_CONFIDENCE}
 
 
 def save_editing(data: dict) -> dict:
-    """画面の表を IPU.csv に保存する。redo が真なら、解析のやり直しをキューに入れる。"""
+    """画面の表を IPU.csv に保存する。redo が真なら、解析のやり直しを始める。"""
     import pandas as pd
 
     from tranosuke.editing import save_ipus
@@ -241,10 +244,9 @@ def save_editing(data: dict) -> dict:
     ipu_path, backup = save_ipus(folder, table)
     result = {"saved": str(ipu_path), "backup": backup.name if backup else None}
     if data.get("redo"):
-        from tranosuke.job_queue import add_job, start_worker
+        from tranosuke.job import start_job
 
-        job = add_job("redo", [str(ipu_path)], {"hide_csv": bool(data.get("hidden"))})
-        start_worker()
+        job = start_job("redo", [str(ipu_path)], {"hide_csv": bool(data.get("hidden"))}, name=folder.name)
         result["job"] = job["id"]
     return result
 
@@ -252,17 +254,16 @@ def save_editing(data: dict) -> dict:
 def export_outputs(data: dict) -> dict:
     """作業用フォルダの CSV を、選んだ形式に書き出す。"""
     from tranosuke.corpus import _hide_csv
-    from tranosuke.export import EXPORT_FORMATS, export_annotations
+    from tranosuke.export import export_annotations
 
     folder, _ = work_dir(data.get("dir"))
-    formats = [name for name in data.get("formats", []) if name in EXPORT_FORMATS]
+    formats = [name for name in data.get("formats", []) if name in ui_export_formats()]
     if not formats:
         raise ValueError("書き出す形式を 1 つ以上選んでください")
     written = export_annotations(folder, formats=formats)
-    stats = read_stats(folder)
     if data.get("hidden"):
         _hide_csv(folder, exclude=set(written.values()))
-    return {"written": {name: str(path) for name, path in written.items()}, "stats": stats}
+    return {"written": {name: str(path) for name, path in written.items()}}
 
 
 def clip_wav(query: dict) -> bytes:
@@ -307,57 +308,169 @@ def job_options(settings: dict) -> dict:
     return options
 
 
-def add_recordings(recordings: list[list[str]], settings: dict) -> list[dict]:
-    """録音（1 つまたは話者ごとの複数のファイル）を、1 件ずつキューのジョブにしてワーカーを起こす。"""
-    from tranosuke.job_queue import add_job, start_worker
+def _paths(values, label: str, *, at_least: int = 1) -> list[str]:
+    """画面から来たパス（1 つか、リスト）を確かめて、絶対パスのリストにする。"""
+    items = values if isinstance(values, list) else [values]
+    paths = [Path(str(p).strip()).expanduser().resolve() for p in items if p and str(p).strip()]
+    if len(paths) < at_least:
+        raise ValueError(f"{label}を入れてください" if at_least == 1 else f"{label}を {at_least} 本以上入れてください")
+    missing = [str(p) for p in paths if not p.exists()]
+    if missing:
+        raise ValueError("見つかりません: " + ", ".join(missing))
+    return [str(p) for p in paths]
+
+
+def _recording_name(paths: list[str]) -> str:
     from tranosuke.recording import _common_name
 
-    if not recordings:
-        raise ValueError("録音を追加してください")
-    task = settings.get("task", "corpus")
+    return _common_name([Path(p) for p in paths]) if len(paths) > 1 else Path(paths[0]).stem
+
+
+def _named_output(settings: dict, paths: list[str]) -> str:
+    """出力先の中に「録音の名前」のフォルダ（出力先が空なら、入力と同じフォルダの中）。"""
+    base = str(settings.get("output_dir") or "").strip()
+    name = _recording_name(paths)
+    return str(Path(base).expanduser().resolve() / name if base else Path(paths[0]).parent / name)
+
+
+def _plain_output(settings: dict) -> str | None:
+    """出力先（空なら None: 入力と同じフォルダ）。"""
+    base = str(settings.get("output_dir") or "").strip()
+    return str(Path(base).expanduser().resolve()) if base else None
+
+
+def _transcription_options(settings: dict, media: list[str]) -> dict:
+    num = settings.get("num_speakers")
+    mode = settings.get("recording_mode", "auto")
+    if len(media) > 1 and mode in ("auto", "mixed", "channels"):
+        mode = "files"  # 話者ごとのファイルが 2 本以上なら、いつも「話者ごとのファイル」
+    return {
+        "model_name": settings.get("model_name") or "ruby-subtitle",
+        "beam_size": settings.get("beam_size"),
+        "recording_mode": mode,
+        "remove_bleed": bool(settings.get("remove_bleed", True)),
+        "num_speakers": int(num) if num else None,
+        "context": str(settings.get("context") or ""),
+    }
+
+
+def start_task(task: str, inputs: dict, settings: dict) -> dict:
+    """画面で選んだ処理を始める。inputs は入れたもの（media: 音声・動画のリスト、ipu・morpheme・word: CSV、
+    folder: 作業用フォルダ、model: モデルのフォルダ）。"""
+    from tranosuke.job import start_job
+
     if task not in TASKS:
         raise ValueError(f"する処理は {' / '.join(TASKS)} のどれかです（{task}）")
-    base = settings.get("output_dir") or ""
-    options = job_options(settings) if task == "corpus" else {}
-    jobs = []
-    for files in recordings:
-        paths = [Path(p).expanduser().resolve() for p in files if str(p).strip()]
-        if not paths:
-            continue
-        missing = [str(p) for p in paths if not p.is_file()]
-        if missing:
-            raise ValueError("ファイルが見つかりません: " + ", ".join(missing))
-        name = _common_name(paths) if len(paths) > 1 else paths[0].stem
-        # 録音ごとに別のフォルダにする（同じ出力先に何件入れても混ざらない）
-        out = Path(base).expanduser().resolve() / name if base else paths[0].parent / name
-        if task == "bleed":
-            if len(paths) < 2:
-                raise ValueError(f"回り込みの除去には、同じ会話を同時に録った 2 本以上のマイクが要ります（{name}）")
-            jobs.append(add_job("bleed", [str(p) for p in paths], {"output_dir": str(out)}))
-            continue
-        if task == "denoise":
-            method = settings.get("denoise_method") or "auto"
-            jobs.append(add_job("denoise", [str(p) for p in paths],
-                                {"output_dir": str(out), "method": None if method == "auto" else method}))
-            continue
-        job_opts = dict(options, output_dir=str(out))
-        if len(paths) > 1 and job_opts["recording_mode"] in ("auto", "mixed", "channels"):
-            job_opts["recording_mode"] = "files"
-        jobs.append(add_job("corpus", [str(p) for p in paths], job_opts))
-    start_worker()
-    return jobs
+    media_label = "会話の音声や動画"
+    if task in ("corpus", "transcribe"):
+        media = _paths(inputs.get("media"), media_label)
+        options = _transcription_options(settings, media)
+        if task == "corpus":
+            options = dict(job_options(settings), recording_mode=options["recording_mode"])
+        return start_job(task, media, dict(options, output_dir=_named_output(settings, media)),
+                         name=_recording_name(media))
+    if task == "convert":
+        media = _paths(inputs.get("media"), "音声や動画")
+        return start_job(task, media, {"output_dir": _plain_output(settings),
+                                       "split_channels": bool(settings.get("split_channels", True))},
+                         name=_recording_name(media))
+    if task == "bleed":
+        media = _paths(inputs.get("media"), "同じ会話を同時に録った話者ごとのファイル", at_least=2)
+        return start_job(task, media, {"output_dir": _named_output(settings, media)}, name=_recording_name(media))
+    if task == "denoise":
+        media = _paths(inputs.get("media"), "音声や動画")
+        method = settings.get("denoise_method") or "auto"
+        return start_job(task, media, {"output_dir": _named_output(settings, media),
+                                       "method": None if method == "auto" else method}, name=_recording_name(media))
+    if task in ("normalize", "morph"):
+        ipu = _paths(inputs.get("ipu"), "IPU.csv")
+        options = {"min_ipu_ms": int(settings.get("min_ipu_ms") or 100)} if task == "normalize" else \
+            {"output_dir": _plain_output(settings)}
+        return start_job(task, ipu, options, name=Path(ipu[0]).parent.name)
+    if task == "align":
+        ipu = _paths(inputs.get("ipu"), "IPU.csv")
+        media = _paths(inputs.get("media"), media_label)
+        morpheme = _paths(inputs.get("morpheme"), "morpheme.csv", at_least=0)
+        options = {"ipu": ipu[0], "morpheme": morpheme[0] if morpheme else None, "audio": media,
+                   "output_dir": _plain_output(settings)}
+        return start_job(task, ipu + morpheme + media, options, name=Path(ipu[0]).parent.name)
+    if task == "luu":
+        word = _paths(inputs.get("word"), "word.csv")
+        return start_job(task, word, {"output_dir": _plain_output(settings)}, name=Path(word[0]).parent.name)
+    if task == "export":
+        folder = _paths(inputs.get("folder"), "作業用フォルダ")
+        formats = [name for name in settings.get("export_formats", []) if name in ui_export_formats()]
+        if not formats:
+            raise ValueError("書き出す形式を 1 つ以上選んでください")
+        return start_job(task, folder, {"formats": formats}, name=Path(folder[0]).name)
+    if task == "anonymize":
+        folder = _paths(inputs.get("folder"), "作業用フォルダ")
+        selected = [str(key) for key in settings.get("selected", []) if str(key).strip()]
+        spans = [{"start": span.get("start"), "end": span.get("end"), "targets": list(span.get("targets") or [])}
+                 for span in settings.get("spans", []) if isinstance(span, dict)]
+        if not selected and not spans:
+            raise ValueError("伏せる語か区間を 1 つ以上指定してください")
+        return start_job(task, folder, {"selected": selected, "spans": spans}, name=Path(folder[0]).name)
+    # check_model
+    model = _paths(inputs.get("model"), "モデルのフォルダ")
+    media = _paths(inputs.get("media"), media_label, at_least=0)
+    return start_job(task, model + media, {"model": model[0], "audio": media}, name=Path(model[0]).name)
 
 
-def list_jobs_state() -> dict:
-    from tranosuke.job_queue import list_jobs, worker_pid
+def anonymize_candidates(path: str | None, all_words: bool) -> dict:
+    """伏せ字の画面に出すもの: 候補の語（辞書で固有名詞と判定した語。all_words なら全部の語）と、
+    聞いて区間を決めるための音声（1 人 1 マイクなら話者ごと）。"""
+    import soundfile as sf
 
-    return {"jobs": list_jobs(), "worker": worker_pid()}
+    from tranosuke.anonymize import audio_sources, review_words
+
+    folder, _ = work_dir(path, restore=True)
+    audio = [{"key": key, "label": label, "name": wav.name, "duration": sf.info(str(wav)).duration}
+             for key, label, wav in audio_sources(folder)]
+    words = review_words(folder, all_words=all_words)
+    return {"dir": str(folder), "exists": (folder / "anonymized").exists(), "audio": audio,
+            "words": [{"key": w.key, "start": w.start, "end": w.end, "text": w.text, "proper": w.proper_noun}
+                      for w in words]}
+
+
+def anonymize_audio_path(path: str | None, key: str) -> Path:
+    """伏せ字の画面で聞く音声のファイル（作業用フォルダの音声だけを出す）。"""
+    from tranosuke.anonymize import audio_sources
+
+    folder, _ = work_dir(path)
+    for source_key, _, wav in audio_sources(folder):
+        if source_key == key:
+            return wav
+    raise ValueError(f"音声 {key} はありません")
+
+
+def _byte_range(header: str | None, size: int) -> tuple[int, int] | None:
+    """Range ヘッダ（bytes=開始-終了）を (開始, 終了) にする。なければ None。"""
+    if not header or not header.startswith("bytes=") or "," in header:
+        return None
+    first, _, last = header[6:].partition("-")
+    if first:
+        start, end = int(first), int(last) if last else size - 1
+    else:  # bytes=-N（最後の N バイト）
+        start, end = max(0, size - int(last)), size - 1
+    if start > end or start >= size:
+        raise ValueError("範囲がファイルの外です")
+    return start, min(end, size - 1)
+
+
+def job_state() -> dict:
+    from tranosuke.job import current_job
+
+    return {"job": current_job()}
 
 
 def run(host: str = "127.0.0.1", port: int = 8770, open_browser: bool = True,
         on_ready: Callable[[ThreadingHTTPServer], None] | None = None,
         on_stop: Callable[[], None] | None = None) -> None:
-    from tranosuke.job_queue import clear_finished, remove_job, retry_job
+    from tranosuke.job import cancel_job, forget_finished_job
+
+    # 開き直したときは、前に終わった処理を出さない
+    forget_finished_job()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):  # noqa: A002 アクセスのログは出さない
@@ -379,6 +492,35 @@ def run(host: str = "127.0.0.1", port: int = 8770, open_browser: bool = True,
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
+
+        def send_file(self, path: Path, content_type: str):
+            """ファイルを送る。Range があれば、その部分だけ（音声の途中から聞けるように）。"""
+            size = path.stat().st_size
+            try:
+                part = _byte_range(self.headers.get("Range"), size)
+            except ValueError:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.end_headers()
+                return
+            start, end = part or (0, size - 1)
+            self.send_response(206 if part else 200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(end - start + 1))
+            if part:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            with open(path, "rb") as file:
+                file.seek(start)
+                left = end - start + 1
+                while left > 0:
+                    chunk = file.read(min(left, 1 << 20))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
 
         def send_static(self, name):
             path = STATIC / name
@@ -408,13 +550,19 @@ def run(host: str = "127.0.0.1", port: int = 8770, open_browser: bool = True,
                 elif route == "/api/info":
                     self.json_response(app_info())
                 elif route == "/api/browse":
-                    self.json_response(browse(query.get("path", [None])[0]))
-                elif route == "/api/jobs":
-                    self.json_response(list_jobs_state())
+                    self.json_response(browse(query.get("path", [None])[0], query.get("kind", ["media"])[0]))
+                elif route == "/api/anonymize":
+                    self.json_response(anonymize_candidates(query.get("dir", [None])[0],
+                                                            query.get("all", ["0"])[0] == "1"))
+                elif route == "/api/job":
+                    self.json_response(job_state())
                 elif route == "/api/editing":
                     self.json_response(editing_table(query.get("dir", [None])[0]))
                 elif route == "/api/clip":
                     self.send_bytes(clip_wav(query), "audio/wav")
+                elif route == "/api/anonymize/audio":
+                    self.send_file(anonymize_audio_path(query.get("dir", [None])[0], query.get("key", [""])[0]),
+                                   "audio/wav")
                 else:
                     self.send_error(404)
             except (BrokenPipeError, ConnectionResetError):
@@ -432,25 +580,14 @@ def run(host: str = "127.0.0.1", port: int = 8770, open_browser: bool = True,
                 # 直した表（IPU 数千件）を受け取れるように、修正の画面だけ上限を上げる
                 data = self.body(16 * 1024 * 1024 if route.startswith("/api/editing") else 1024 * 1024)
                 if route == "/api/check":
-                    self.json_response({"files": check_paths(data.get("paths", []))})
+                    self.json_response({"files": check_paths(data.get("paths", []), data.get("kind", "media"))})
                 elif route == "/api/pick":
                     self.json_response(pick(data.get("kind", "files"), data.get("start")))
-                elif route == "/api/jobs":
-                    jobs = add_recordings(data.get("recordings", []), data.get("settings", {}))
-                    self.json_response({"added": [job["id"] for job in jobs]})
-                elif route == "/api/jobs/remove":
-                    for job_id in data.get("ids", []):
-                        remove_job(job_id)
-                    self.json_response({"ok": True})
-                elif route == "/api/jobs/retry":
-                    from tranosuke.job_queue import start_worker
-
-                    for job_id in data.get("ids", []):
-                        retry_job(job_id)
-                    start_worker()
-                    self.json_response({"ok": True})
-                elif route == "/api/jobs/clear":
-                    self.json_response({"removed": clear_finished()})
+                elif route == "/api/job":
+                    self.json_response({"job": start_task(data.get("task", "corpus"), data.get("inputs", {}),
+                                                          data.get("settings", {}))})
+                elif route == "/api/job/cancel":
+                    self.json_response({"job": cancel_job()})
                 elif route == "/api/editing/save":
                     self.json_response(save_editing(data))
                 elif route == "/api/editing/export":
@@ -479,6 +616,8 @@ def run(host: str = "127.0.0.1", port: int = 8770, open_browser: bool = True,
         pass
     finally:
         server.server_close()
+        # とらのすけを終了するときは、処理も止める
+        cancel_job()
         if on_stop:
             on_stop()
 

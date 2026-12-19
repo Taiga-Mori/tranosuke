@@ -237,18 +237,12 @@ python -m tranosuke corpus input.mp4 --denoise
 python -m tranosuke export output_dir --formats eaf textgrid ca
 ```
 
-### 9. キュー（順番に自動で処理）
+### 9. 何本もの会話を続けて処理する
 
-`transcribe` / `corpus` と同じ引数で登録し、`queue run` で順番に処理します。
+コマンドは 1 回に 1 つの会話を処理します。何本もあるときは、シェルのループで続けて呼びます。
 
 ```bash
-python -m tranosuke queue add corpus talk1.mp4 --device cuda
-python -m tranosuke queue add corpus speakerA.wav speakerB.wav --recording files
-python -m tranosuke queue list      # 一覧と状態
-python -m tranosuke queue run       # 待ちのジョブを順に処理（なくなったら終わる。--wait で待ち続ける）
-python -m tranosuke queue retry <ID>   # 失敗・中断したジョブを待ちに戻す
-python -m tranosuke queue remove <ID>
-python -m tranosuke queue clear     # 終わったジョブを片付ける
+for f in talks/*.mp4; do python -m tranosuke corpus "$f" --output-dir "output/$(basename "${f%.*}")"; done
 ```
 
 ### 10. LUUを作成する古いCLI
