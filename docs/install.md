@@ -33,6 +33,12 @@ pip install "pydomino @ git+https://github.com/DwangoMediaVillage/pydomino"
 
 Python に慣れていない人には、Mac・Windows 用に固めたアプリを [GitHub の Releases](https://github.com/Taiga-Mori/tranosuke/releases) に置きます（pydomino も入っています）。
 
+固めたアプリは、Mac（Apple Silicon）用の `tranosuke-macos-arm64.zip`、Windows の CPU 用の `tranosuke-windows-x64-cpu.zip`、NVIDIA の GPU 用の `tranosuke-windows-x64-gpu.7z`（大きいときは `.7z.001`・`.7z.002` … に分かれます。全部を同じフォルダに置いて `.001` を 7-Zip で開きます）です。
+どれも署名していないので、初めて開くときに警告が出ます。
+
+- Mac: zip を開いて `tranosuke.app` を「アプリケーション」に移し、ダブルクリックします。「開けません」と出たら、「システム設定 → プライバシーとセキュリティ」の下のほうにある「このまま開く」を押し、もう一度開きます。
+- Windows: 展開したフォルダの `tranosuke.exe` を開きます。「Windows によって PC が保護されました」と出たら、「詳細情報」→「実行」を押します。
+
 ### pydomino がないとき
 
 `pydomino` がなくても、変換・回り込み除去・ノイズ除去・書き起こし・形態素解析・書き出し・伏せ字・LUU は使えます。
