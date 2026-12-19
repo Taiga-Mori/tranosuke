@@ -37,6 +37,40 @@ flowchart LR
 python -m tranosuke corpus sample/sample.wav --output-dir output
 ```
 
+## 使い方
+
+写真は、リポジトリの [sample/](https://github.com/Taiga-Mori/tranosuke/tree/main/sample) にある 3 人の会話（1 人 1 本のピンマイク）でコーパスを作ったときの画面です。
+
+### 1. 処理を選んで、録音を入れる
+
+![ステップ 1: 左で「コーパスを作る」を選び、話者ごとのマイクの音声を入れる](https://raw.githubusercontent.com/Taiga-Mori/tranosuke/main/docs/media/tranosuke-step1-ja.png)
+
+左の一覧で、する処理を選びます。書き起こしから書き出しまでまとめて行うなら「コーパスを作る」です。会話の音声や動画は「ファイルを選ぶ」「一覧から選ぶ」か、パスを書いて入れます。1 人 1 本のマイクで録ったときは全員分を入れると、入れた順に話者 A・B・C… になり、ほかの人の声の回り込みを取り除いてから書き起こします。全員を 1 本で録ったときは、話者分離で話者を分けます。設定で書き起こしのモデル、話者の人数、話題や人名などの文脈、書き出す形式、出力先を決めて「処理を始める」を押します。
+
+### 2. 処理が終わるのを待つ
+
+![ステップ 2: 処理中は、いまの段階と経過時間が出る](https://raw.githubusercontent.com/Taiga-Mori/tranosuke/main/docs/media/tranosuke-step2-ja.png)
+
+処理中は、いまの段階、進み具合、経過時間が下に出ます。処理は 1 件ずつで、終わるまで次の処理は始められません。「中止」でいつでも止められます。サンプルの 1 分ほどの会話は、Apple M シリーズの Mac で 2〜3 分で終わります（初回はモデルのダウンロードが加わります）。
+
+### 3. できたものを確かめる
+
+![ステップ 3: 終わると、できたファイルの一覧と次の操作が出る](https://raw.githubusercontent.com/Taiga-Mori/tranosuke/main/docs/media/tranosuke-step3-ja.png)
+
+出力先の「録音の名前」のフォルダに、発話（IPU）・形態素・単語・音素・モーラの CSV と、設定で選んだ形式（ELAN の .eaf、Praat の .TextGrid など）のファイルができます。列の意味は[出力ファイルと CSV の列](https://github.com/Taiga-Mori/tranosuke/blob/main/docs/output.md)にまとめています。「結果のフォルダを開く」で開き、「書き起こしを直す」でそのまま次の画面に進めます。
+
+### 4. 書き起こしを聞きながら直す
+
+![ステップ 4: 怪しい順に並べ、選んだ発話の音声と前後の発話を見ながら直す](https://raw.githubusercontent.com/Taiga-Mori/tranosuke/main/docs/media/tranosuke-step4-ja.png)
+
+書き起こしを表で直します。「怪しい順」にすると、書き起こしのときの生成トークン確率が低い発話から並びます。発話を選ぶと、その発話の音声、前後 5 秒を含む全話者の音声、前後の発話が右に出て、確率の低い文字には色が付きます。話者・時刻・文字を直したら「保存してやり直す」で、形態素解析・アラインメント・書き出しまで作り直します。
+
+### 5. 公開する前に伏せ字にする
+
+![ステップ 5: マイクごとに聞いて伏せる区間を決め、伏せる語を選ぶ](https://raw.githubusercontent.com/Taiga-Mori/tranosuke/main/docs/media/tranosuke-step5-ja.png)
+
+「伏せ字にする」では、マイクごとの音声を聞きながら「始まり」「終わり」で区間を決めると、その時間がピー音になります。ほかの人のマイクに声が回り込んでいることがあるので、区間ごとにピー音を入れるマイクを選べます。固有名詞などの候補の語を選ぶと、書き起こしを ■ にし、全部の音声でその語の時間をピー音にします。元のファイルは変えず、作業用フォルダの `anonymized/` にコピーを作ります。公開する前には、候補に出なかった名前や内容も確かめてください。
+
 ## 説明書
 
 - [インストールと初回セットアップ](https://github.com/Taiga-Mori/tranosuke/blob/main/docs/install.md)
