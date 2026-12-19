@@ -117,8 +117,33 @@ def diarize(pipeline, waveform, sample_rate: int, num_speakers: int | None = Non
             "max_speakers": getattr(pipeline, "max_speakers", 20),
         }
     )
-    result = pipeline({"waveform": waveform, "sample_rate": sample_rate}, hook=hook, **bounds)
-    if str(getattr(pipeline, "device", "")).startswith("mps"):
-        # MPS は使い終わった作業用メモリを手元に残すので、書き起こしや次の話者の前に返す
-        torch.mps.empty_cache()
+    while True:
+        try:
+            result = pipeline({"waveform": waveform, "sample_rate": sample_rate}, hook=hook, **bounds)
+            break
+        except (MemoryError, getattr(torch, "OutOfMemoryError", MemoryError)):
+            # GPU のメモリが足りない（4GB の GPU では DiariZen の 32 ずつが載らない）。まとめる数を半分にして
+            # やり直す。小さくした数は pipeline に残るので、次の話者からは初めから小さい数で動く
+            if not _halve_batch_size(pipeline):
+                raise
+    _release_gpu_memory(pipeline)
     return result
+
+
+def _halve_batch_size(pipeline) -> bool:
+    """まとめて計算する区切りの数を半分にする。もう 1 なら False。"""
+    size = min(pipeline.segmentation_batch_size, pipeline.embedding_batch_size)
+    if size <= 1:
+        return False
+    pipeline.segmentation_batch_size = pipeline.embedding_batch_size = size // 2
+    _release_gpu_memory(pipeline)
+    return True
+
+
+def _release_gpu_memory(pipeline) -> None:
+    # 使い終わった作業用メモリは手元に残るので、書き起こしや次の話者の前に返す
+    device = str(getattr(pipeline, "device", ""))
+    if device.startswith("mps"):
+        torch.mps.empty_cache()
+    elif device.startswith("cuda"):
+        torch.cuda.empty_cache()

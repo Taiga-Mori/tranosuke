@@ -684,3 +684,35 @@ def test_diarization_uses_no_huggingface_token():
 
     assert diarization.DIARIZATION_REPO == "BUT-FIT/diarizen-wavlm-large-s80-md-v2"
     assert "pyannote/speaker-diarization-community-1" not in open("tranosuke/transcription.py", encoding="utf-8").read()
+
+
+def test_diarization_retries_with_smaller_batches_when_gpu_memory_runs_out():
+    """GPU のメモリが足りないときは、まとめる数を半分にしてやり直し、次の話者でもその数を使う。"""
+    from tranosuke import diarization
+
+    class Pipeline:
+        segmentation_batch_size = embedding_batch_size = 32
+        device = "cpu"
+        calls = []
+
+        def __call__(self, file, hook=None, **bounds):
+            self.calls.append(self.segmentation_batch_size)
+            if self.segmentation_batch_size > 8:
+                raise MemoryError("batch_size (32) is probably too large.")
+            return "result"
+
+    pipeline = Pipeline()
+    assert diarization.diarize(pipeline, None, 16000) == "result"
+    assert pipeline.calls == [32, 16, 8]
+    assert pipeline.embedding_batch_size == 8
+    assert diarization.diarize(pipeline, None, 16000) == "result"
+    assert pipeline.calls[-1] == 8
+
+    class Hopeless(Pipeline):
+        segmentation_batch_size = embedding_batch_size = 2
+
+        def __call__(self, file, hook=None, **bounds):
+            raise MemoryError("too large")
+
+    with pytest.raises(MemoryError):
+        diarization.diarize(Hopeless(), None, 16000)
