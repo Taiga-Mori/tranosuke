@@ -80,10 +80,21 @@ python -m tranosuke corpus sample/sample.wav --output-dir output
 
 ## ライセンス
 
-とらのすけのソースコードは [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0) で公開しています（全文は [LICENSE.md](https://github.com/Taiga-Mori/tranosuke/blob/main/LICENSE.md)）。
+とらのすけのソースコードは [GNU Affero General Public License v3.0 or later](https://github.com/Taiga-Mori/tranosuke/blob/main/LICENSE)（AGPL-3.0-or-later）で公開しています（EAGLE・CAMO・PANDA と同じです）。
+ライセンスの条件に従えば、商用・非商用を問わず使う・改変する・再配布することができます。改変したものを配布したり、ネットワーク越しに使わせたりするときは、そのソースコードも同じライセンスで公開してください。
+取り込んだほかのプロジェクトのコード（MIT・Apache-2.0）は、元のライセンスに従います（[THIRD_PARTY_NOTICES.md](https://github.com/Taiga-Mori/tranosuke/blob/main/THIRD_PARTY_NOTICES.md)）。
 
-- 非商用の目的であれば、使う・改変する・再配布する・改変したものを公開することができます。個人の研究や学習、大学・公的研究機関・非営利団体での利用は、資金の出どころにかかわらず認められます。
-- 商用の目的で使うことはできません。
-- 配布するときは、受け取る人にライセンスの全文（または上の URL）と、LICENSE.md の先頭にある `Required Notice:` の行を渡してください。
+とらのすけはモデルの重みを同梱せず、初めて使うときにそれぞれの配布元から落とします。モデル・辞書は、それぞれのライセンスに従います。とらのすけを商用で使えても、モデルを商用で使う権利が付くわけではありません。
 
-とらのすけが実行時に使うライブラリ・モデル・辞書は、それぞれのライセンスに従います（上の「謝辞」を参照）。たとえば、話者分離のモデル BUT-FIT/diarizen-wavlm-large-s80-md-v2 は CC BY-NC 4.0（非商用）、話者の声を比べるモデル pyannote/wespeaker-voxceleb-resnet34-LM は CC BY 4.0、Ruby-ASR-1.7B と Qwen3-ASR は Apache-2.0 です。論文などで使う場合は、各プロジェクトが求める文献も引用してください。
+| モデル・辞書 | 使うところ | ライセンス |
+| --- | --- | --- |
+| [BUT-FIT/diarizen-wavlm-large-s80-md-v2](https://huggingface.co/BUT-FIT/diarizen-wavlm-large-s80-md-v2) | 全員を 1 本で録った音声の話者分離 | CC BY-NC 4.0（**非商用**） |
+| [pyannote/wespeaker-voxceleb-resnet34-LM](https://huggingface.co/pyannote/wespeaker-voxceleb-resnet34-LM) | 話者分離で声を比べる | CC BY 4.0 |
+| [Ruby-ASR-1.7B](https://huggingface.co/hshispeech/Ruby-ASR-1.7B)・Qwen3-ASR | 書き起こし | Apache-2.0 |
+| Whisper（faster-whisper） | 書き起こし | MIT |
+| [MossFormerGAN_SE_16K](https://huggingface.co/alibabasglab/MossFormerGAN_SE_16K) | ノイズ除去 | Apache-2.0 |
+| pydomino の音素モデル | 音素アラインメント | MIT |
+| [UniDic-CSJ](https://clrd.ninjal.ac.jp/unidic/) | 形態素解析 | GPL / LGPL / BSD から選択 |
+
+**全員を 1 本の音声で録った会話の話者分離には、非商用のモデルを使います。** 商用の目的では、話者ごとのマイクで録った音声を使うか、自分で用意した話者分離を使ってください。
+論文などで使う場合は、各プロジェクトが求める文献も引用してください。

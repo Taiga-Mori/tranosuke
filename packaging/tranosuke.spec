@@ -66,6 +66,6 @@ if sys.platform == "darwin":
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "12.0",
             "NSMicrophoneUsageDescription": "録音した音声ファイルを読み込みます。",
-            "NSHumanReadableCopyright": "tranosuke · PolyForm Noncommercial 1.0.0",
+            "NSHumanReadableCopyright": "tranosuke · AGPL-3.0-or-later",
         },
     )

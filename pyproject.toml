@@ -7,8 +7,8 @@ name = "tranosuke"
 dynamic = ["version"]
 description = "とらのすけ: 会話の録音から日本語の音声コーパスを作る、手元で動くブラウザの作業台"
 readme = "README.md"
-license = "LicenseRef-PolyForm-Noncommercial-1.0.0"
-license-files = ["LICENSE.md", "THIRD_PARTY_NOTICES.md"]
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 requires-python = ">=3.10,<3.11"
 dependencies = [
     "faster-whisper==1.2.0",
