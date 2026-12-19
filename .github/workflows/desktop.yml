@@ -1,0 +1,90 @@
+# Build the tranosuke desktop app for macOS (Apple Silicon) and Windows (a CPU build and an NVIDIA GPU
+# build), check it with `--self-test` (imports, pydomino in the alignment worker, web files) and keep
+# the archives as artifacts.
+# pydomino is not on PyPI, so it is built from GitHub (needs CMake and a C++ compiler, both on the runners).
+# The GPU build bundles PyTorch's CUDA wheels. It is larger than GitHub's 2 GiB limit for one
+# release file, so it is packed as 7z and split into parts when needed.
+# The release workflow calls this and attaches the archives to the GitHub release; pushes that
+# touch the app also build it, so packaging problems show up before a release.
+name: Desktop apps
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "packaging/**"
+      - "tranosuke/**"
+      - "pyproject.toml"
+      - ".github/workflows/desktop.yml"
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest  # Apple Silicon; GitHub's arm64 macOS runners can be scarce
+            name: macos-arm64
+          - os: windows-latest
+            name: windows-x64-cpu
+          - os: windows-latest
+            name: windows-x64-gpu
+            torch_index: https://download.pytorch.org/whl/cu126
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install PyTorch with CUDA (GPU build)
+        if: matrix.torch_index
+        run: python -m pip install torch==2.9.0 torchaudio==2.9.0 --index-url ${{ matrix.torch_index }}
+      - name: Install pydomino from GitHub
+        run: python -m pip install "pydomino @ git+https://github.com/DwangoMediaVillage/pydomino"
+      - name: Install tranosuke with the desktop extras and PyInstaller
+        run: python -m pip install ".[desktop]" pyinstaller
+      - name: Build
+        run: pyinstaller --noconfirm packaging/tranosuke.spec
+
+      - name: Self-test and zip (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          status=0
+          dist/tranosuke.app/Contents/MacOS/tranosuke --self-test self-test.json || status=$?
+          cat self-test.json
+          test "$status" -eq 0
+          ditto -c -k --keepParent dist/tranosuke.app "tranosuke-${{ matrix.name }}.zip"
+
+      - name: Self-test and zip (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $run = Start-Process -FilePath dist\tranosuke\tranosuke.exe -ArgumentList '--self-test', 'self-test.json' -Wait -PassThru
+          Get-Content self-test.json
+          if ($run.ExitCode -ne 0) { exit 1 }
+          $name = "tranosuke-${{ matrix.name }}"
+          if ('${{ matrix.torch_index }}') {
+            # The runner has no GPU: check that the CUDA build of PyTorch went in, not the CPU one.
+            $torch = (Get-Content self-test.json | ConvertFrom-Json).checks.torch.detail
+            if ($torch -notmatch 'CUDA \d') { Write-Error "Not a CUDA build of PyTorch: $torch"; exit 1 }
+            7z a -t7z -mx=7 "$name.7z" .\dist\tranosuke
+            if ((Get-Item "$name.7z").Length -gt 1900MB) {
+              Remove-Item "$name.7z"
+              7z a -t7z -mx=7 -v1900m "$name.7z" .\dist\tranosuke  # tranosuke-…-gpu.7z.001, .002, …
+            }
+          } else {
+            7z a -tzip "$name.zip" .\dist\tranosuke
+          }
+          Get-ChildItem "$name.*" | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tranosuke-${{ matrix.name }}
+          path: tranosuke-${{ matrix.name }}.*
+          compression-level: 0  # already compressed
+          retention-days: 14

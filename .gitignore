@@ -225,3 +225,6 @@ models/
 
 # uv sync で作り直されるので追跡しない
 uv.lock
+
+# python app.py の作業用フォルダ（辞書・モデル・処理の記録）
+.work/

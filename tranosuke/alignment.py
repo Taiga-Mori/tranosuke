@@ -13,6 +13,38 @@ from tranosuke.kana import phonemes_to_katakana
 from tranosuke.utils import float_to_timecode, timecode_integer_digits
 
 
+PYDOMINO_SOURCE = "git+https://github.com/DwangoMediaVillage/pydomino"
+PYDOMINO_MISSING = (
+    "音素アラインメントに使う pydomino が入っていません。PyPI には同じ名前の別のライブラリがあるので、"
+    f'GitHub から入れてください: pip install "pydomino @ {PYDOMINO_SOURCE}"'
+)
+
+
+def pydomino_problem() -> str | None:
+    """pydomino（Dwango の音素アラインメント）が使えなければ、その理由と入れ方。使えれば None。
+
+    本体のプロセスでは読み込まない（C++ 側が標準出力にログを出し、落ちることもあるため）。
+    PyPI の同じ名前の別のライブラリと区別するため、Aligner があるかを確かめる。
+    """
+    import importlib.util
+
+    spec = importlib.util.find_spec("pydomino")
+    if spec is None:
+        return PYDOMINO_MISSING
+    locations = list(spec.submodule_search_locations or [])
+    if not any(Path(location, "_deps").is_dir() or any(Path(location).glob("*.so")) or any(Path(location).glob("*.pyd"))
+               for location in locations):
+        return "入っている pydomino は、音素アラインメントのもの（DwangoMediaVillage/pydomino）ではありません。" + PYDOMINO_MISSING
+    return None
+
+
+def _worker_command(model_path: Path) -> list[str]:
+    """アラインメントのプロセスを起動するコマンド。固めたアプリでは、アプリ自身に --alignment-worker を付ける。"""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--alignment-worker", str(model_path)]
+    return [sys.executable, str(Path(__file__).with_name("alignment_worker.py")), "--serve", str(model_path)]
+
+
 class _PydominoWorker:
     """pydomino を別プロセスで動かし、IPU をまたいで使い回す。
 
@@ -22,7 +54,6 @@ class _PydominoWorker:
 
     def __init__(self, model_path: Path):
         self.model_path = model_path
-        self.worker_path = Path(__file__).with_name("alignment_worker.py")
         self.tmp_dir = tempfile.TemporaryDirectory(prefix="tranosuke_align_")
         self.segment_path = Path(self.tmp_dir.name) / "segment.wav"
         self.stderr_path = Path(self.tmp_dir.name) / "worker_stderr.log"
@@ -31,7 +62,7 @@ class _PydominoWorker:
     def _start(self) -> None:
         self.stderr_file = self.stderr_path.open("w")
         self.process = subprocess.Popen(
-            [sys.executable, str(self.worker_path), "--serve", str(self.model_path)],
+            _worker_command(self.model_path),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=self.stderr_file,
@@ -128,6 +159,9 @@ def build_phoneme_alignment(
     """
     if timecode_digits is None:
         timecode_digits = timecode_integer_digits(_audio_duration(audio_path))
+    problem = pydomino_problem()
+    if problem:
+        raise RuntimeError(problem)
     worker = _PydominoWorker(get_app_paths().phoneme_model_path)
     phoneme_sequences = (
         df_morph.groupby("IPUID")["phonemes"]

@@ -9,24 +9,37 @@
 
 ## インストール
 
-このリポジトリを取得したフォルダで、次を実行します（PANDA・CAMO・EAGLE と同じ入れ方です）。
+PyPI から入れます（PANDA・CAMO・EAGLE と同じ入れ方です）。音素アラインメントに使う `pydomino` は PyPI にないので（同じ名前の別のライブラリがあります）、GitHub から別に入れます。
 
 ```bash
-pip install .                 # 画面とコマンドラインが使えるようになる
-pip install ".[desktop]"      # 窓（デスクトップアプリ）でも使うとき
+pip install tranosuke                 # 画面とコマンドラインが使えるようになる
+pip install "tranosuke[desktop]"      # 窓（デスクトップアプリ）でも使うとき
+pip install "pydomino @ git+https://github.com/DwangoMediaVillage/pydomino"
 ```
+
+取ってきたソースから入れるときは、このリポジトリのフォルダで `pip install .`（窓も使うなら `pip install ".[desktop]"`）にし、`pydomino` は同じく GitHub から入れます。
 
 入れると、次の 2 つのコマンドが使えます。
 
 | コマンド | すること |
 |---|---|
 | `tranosuke` | コマンドライン（`tranosuke app` で画面をブラウザに開く） |
-| `tranosuke-app` | 窓（デスクトップアプリ）で開く。`.[desktop]` を入れたときだけ |
+| `tranosuke-app` | 窓（デスクトップアプリ）で開く。`[desktop]` を入れたときだけ |
 
-取ってきたソースのまま動かすなら `python app.py` でも開きます。
+`tranosuke app` は手元のサーバを動かし、[http://127.0.0.1:8770](http://127.0.0.1:8770) をブラウザで開きます（`--no-browser` で開かない、`--port` で番号を変える）。
+辞書・モデル・処理の記録は、ユーザーごとのフォルダに置きます（macOS: `~/Library/Application Support/Tranosuke`、Windows: `%LOCALAPPDATA%\Tranosuke`、Linux: `~/.local/share/tranosuke`。前の版の `~/.tranosuke` があれば、そちらを使い続けます）。`--data-dir` か `TRANOSUKE_HOME` で変えられます。
 
-- 音素アラインメントの `pydomino` はソースからビルドするので、`cmake` と C++ コンパイラが必要です（Ubuntu: `sudo apt install build-essential cmake`、Mac: `xcode-select --install` と `brew install cmake`、Windows: Visual Studio Build Tools の「C++ によるデスクトップ開発」と CMake）。うまくいかないときは、下の「pydomino のビルド」を見てください。
-- 新しい GCC では pydomino のビルドに `#include <cstdint>` が足りず失敗します。そのときは `CXXFLAGS="-include cstdint" pip install .` のようにして入れてください。
+取ってきたソースのまま動かすときは `python app.py` です。辞書・モデル・処理の記録はリポジトリの `.work/` に置き、ブラウザは開かずに URL だけを表示します。
+
+Python に慣れていない人には、Mac・Windows 用に固めたアプリを [GitHub の Releases](https://github.com/Taiga-Mori/tranosuke/releases) に置きます（pydomino も入っています）。
+
+### pydomino がないとき
+
+`pydomino` がなくても、変換・回り込み除去・ノイズ除去・書き起こし・形態素解析・書き出し・伏せ字・LUU は使えます。
+アラインメントと、それを含む処理（コーパスを作る、書き起こしの修正の「保存してやり直す」）は、始めるときに入れ方を案内して止まります。
+
+- `pydomino` はソースからビルドするので、`cmake` と C++ コンパイラが必要です（Ubuntu: `sudo apt install build-essential cmake`、Mac: `xcode-select --install` と `brew install cmake`、Windows: Visual Studio Build Tools の「C++ によるデスクトップ開発」と CMake）。うまくいかないときは、下の「pydomino のビルド」を見てください。
+- 新しい GCC では pydomino のビルドに `#include <cstdint>` が足りず失敗します。そのときは `CXXFLAGS="-include cstdint" pip install "pydomino @ git+https://github.com/DwangoMediaVillage/pydomino"` のようにして入れてください。
 
 ### GPU（CUDA）を使う場合
 
@@ -35,10 +48,10 @@ pip install ".[desktop]"      # 窓（デスクトップアプリ）でも使う
 
 ```bash
 pip install torch==2.9.0 torchaudio==2.9.0 --index-url https://download.pytorch.org/whl/cu128
-pip install .
+pip install tranosuke
 ```
 
-Apple Silicon の Mac では、そのまま `pip install .` で入れれば Apple GPU（MPS）が使えます。
+Apple Silicon の Mac では、そのまま `pip install tranosuke` で入れれば Apple GPU（MPS）が使えます。
 
 `torchcodec` は PyPI の CPU 版を使います。CUDA 版（`+cuXXX` 付き）を入れると NVIDIA NPP ライブラリが見つからず、起動時にエラーになります。  
 `torchcodec` は音声の読み込みにしか使わないため、CPU 版でも話者分離や書き起こしは GPU で動きます。
@@ -104,7 +117,7 @@ pip install "$PARENT"/wheels/pydomino-*.whl
 
 ## 初回起動時の自動セットアップ
 
-アプリ起動時に `~/.tranosuke/` を確認し、足りないものだけを自動でダウンロードします。
+アプリ起動時に、辞書・モデルを置くフォルダ（上の「インストール」を参照）を確認し、足りないものだけを自動でダウンロードします。
 
 現在、自動取得するものは次の通りです。
 
@@ -131,7 +144,7 @@ python -m tranosuke token hf_xxx
 
 ```bash
 docker build -f docker/Dockerfile -t tranosuke .
-docker run --gpus all -p 8501:8501 tranosuke
+docker run --gpus all -p 8770:8770 tranosuke
 ```
 
 ## テスト

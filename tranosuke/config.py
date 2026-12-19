@@ -1,3 +1,4 @@
+import os
 import platform
 import shutil
 import subprocess
@@ -115,9 +116,28 @@ def get_base_dir() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+def default_data_dir() -> Path:
+    """辞書・モデル・処理の記録・設定を置くフォルダ（PANDA・CAMO と同じ決め方）。
+
+    TRANOSUKE_HOME があればそこ。前の版の ~/.tranosuke があれば、落とした辞書やモデルを使い続けるために
+    そこ。どちらもなければ OS ごとの場所（macOS: ~/Library/Application Support/Tranosuke、
+    Windows: %LOCALAPPDATA%\\Tranosuke、Linux: ~/.local/share/tranosuke）。
+    """
+    if os.environ.get("TRANOSUKE_HOME"):
+        return Path(os.environ["TRANOSUKE_HOME"]).expanduser().resolve()
+    legacy = Path.home() / ".tranosuke"
+    if legacy.is_dir():
+        return legacy
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "Tranosuke"
+    if os.name == "nt":
+        return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "Tranosuke"
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "tranosuke"
+
+
 def get_app_paths() -> AppPaths:
     base_dir = get_base_dir()
-    cache_dir = Path.home() / ".tranosuke"
+    cache_dir = default_data_dir()
     runtime_dir = cache_dir / "runtime"
     models_dir = cache_dir / "models"
     tools_dir = runtime_dir / "tools"

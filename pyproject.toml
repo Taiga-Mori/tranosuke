@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "とらのすけ: 会話の録音から日本語の音声コーパスを作る、手元で動くブラウザの作業台"
 readme = "README.md"
 license = "LicenseRef-PolyForm-Noncommercial-1.0.0"
-license-files = ["LICENSE.md"]
+license-files = ["LICENSE.md", "THIRD_PARTY_NOTICES.md"]
 requires-python = ">=3.10,<3.11"
 dependencies = [
     "faster-whisper==1.2.0",
@@ -33,7 +33,8 @@ dependencies = [
     "torchcodec==0.8.0",
     # librosa 0.10.1 が pkg_resources を使うため、setuptools は 81 未満にする
     "setuptools<81",
-    "pydomino @ git+https://github.com/DwangoMediaVillage/pydomino",
+    # 音素アラインメントの pydomino は PyPI にない（同じ名前の別のライブラリがある）ので、ここには書けない。
+    # GitHub から別に入れる: pip install "pydomino @ git+https://github.com/DwangoMediaVillage/pydomino"
 ]
 keywords = ["speech", "corpus", "annotation", "ELAN", "Japanese", "conversation"]
 classifiers = [
@@ -60,9 +61,6 @@ tranosuke = "tranosuke.cli:main"
 
 [project.gui-scripts]
 tranosuke-app = "tranosuke.web.desktop:main"
-
-[tool.setuptools]
-py-modules = ["app"]
 
 [tool.setuptools.packages.find]
 include = ["tranosuke*"]

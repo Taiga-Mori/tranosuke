@@ -1,0 +1,101 @@
+# Publish a release when a version tag such as v0.1.0 is pushed:
+#   1. build the wheel and source distribution and check them,
+#   2. publish them to PyPI with Trusted Publishing (no stored password or token),
+#   3. build the desktop apps for macOS and Windows (desktop.yml),
+#   4. create the GitHub release with the Python packages and the app zips attached.
+#
+# One-time PyPI setup (Your projects → Publishing → Add a new pending publisher):
+#   project tranosuke, owner Taiga-Mori, repository tranosuke,
+#   workflow release.yml, environment pypi.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    name: Build distributions
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check that the tag matches the package version
+        run: |
+          version=$(python -c "import re; print(re.search(r'__version__ = \"(.+)\"', open('tranosuke/__init__.py').read()).group(1))")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match the package version $version" >&2
+            exit 1
+          fi
+      - name: Build
+        run: |
+          python -m pip install build twine
+          python -m build
+          python -m twine check dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    name: Publish to PyPI
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/tranosuke/
+    permissions:
+      id-token: write  # Trusted Publishing
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  desktop:
+    name: Desktop apps
+    uses: ./.github/workflows/desktop.yml
+    permissions:
+      contents: read
+
+  github-release:
+    name: Create the GitHub release
+    needs: [publish, desktop]
+    # Release even if an app build failed (for example no macOS runner was available):
+    # whatever was built is attached, and a missing app can be added to the release later.
+    if: always() && needs.publish.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: tranosuke-*
+          path: dist/
+          merge-multiple: true
+      - name: Create the release, or attach the files to one made on GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            # Notes come from .github/release-notes/<tag>.md when present.
+            notes=".github/release-notes/$GITHUB_REF_NAME.md"
+            if [ -f "$notes" ]; then set -- --notes-file "$notes"; else set -- --generate-notes; fi
+            gh release create "$GITHUB_REF_NAME" dist/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "tranosuke $GITHUB_REF_NAME" \
+              "$@"
+          fi

@@ -188,6 +188,7 @@ def build_parser() -> argparse.ArgumentParser:
     app_parser = subparsers.add_parser("app", help="画面をブラウザで開く")
     app_parser.add_argument("--host", default="127.0.0.1")
     app_parser.add_argument("--port", type=int, default=8770)
+    app_parser.add_argument("--data-dir", help="辞書・モデル・処理の記録を置くフォルダ（TRANOSUKE_HOME でも変えられる）")
     app_parser.add_argument("--no-browser", action="store_true", help="ブラウザを開かない")
     return parser
 
@@ -357,7 +358,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "app":
         from tranosuke.web.server import main as app_main
 
-        app_main(["--host", args.host, "--port", str(args.port)] + (["--no-browser"] if args.no_browser else []))
+        app_main(["--host", args.host, "--port", str(args.port)]
+                 + (["--data-dir", args.data_dir] if args.data_dir else [])
+                 + (["--no-browser"] if args.no_browser else []))
         return 0
 
     return 1

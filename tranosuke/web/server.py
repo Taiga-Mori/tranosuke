@@ -244,6 +244,7 @@ def save_editing(data: dict) -> dict:
     ipu_path, backup = save_ipus(folder, table)
     result = {"saved": str(ipu_path), "backup": backup.name if backup else None}
     if data.get("redo"):
+        _check_alignment_ready("redo")
         from tranosuke.job import start_job
 
         job = start_job("redo", [str(ipu_path)], {"hide_csv": bool(data.get("hidden"))}, name=folder.name)
@@ -354,6 +355,16 @@ def _transcription_options(settings: dict, media: list[str]) -> dict:
     }
 
 
+def _check_alignment_ready(task: str) -> None:
+    """アラインメントをする処理は、始める前に pydomino があるか確かめる（コーパス作成の途中で止まらないように）。"""
+    if task in ("corpus", "align", "redo"):
+        from tranosuke.alignment import pydomino_problem
+
+        problem = pydomino_problem()
+        if problem:
+            raise ValueError(problem)
+
+
 def start_task(task: str, inputs: dict, settings: dict) -> dict:
     """画面で選んだ処理を始める。inputs は入れたもの（media: 音声・動画のリスト、ipu・morpheme・word: CSV、
     folder: 作業用フォルダ、model: モデルのフォルダ）。"""
@@ -361,6 +372,7 @@ def start_task(task: str, inputs: dict, settings: dict) -> dict:
 
     if task not in TASKS:
         raise ValueError(f"する処理は {' / '.join(TASKS)} のどれかです（{task}）")
+    _check_alignment_ready(task)
     media_label = "会話の音声や動画"
     if task in ("corpus", "transcribe"):
         media = _paths(inputs.get("media"), media_label)
@@ -604,8 +616,8 @@ def run(host: str = "127.0.0.1", port: int = 8770, open_browser: bool = True,
                 self.json_response({"error": str(error)}, status=400)
 
     server = ThreadingHTTPServer((host, port), Handler)
-    url = f"http://{host}:{server.server_address[1]}/"
-    print(f"とらのすけ: {url}", flush=True)
+    url = f"http://{host}:{server.server_address[1]}"
+    print(url, flush=True)  # PANDA・CAMO と同じく、URL だけを出す
     if open_browser:
         threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
     if on_ready:
@@ -622,16 +634,35 @@ def run(host: str = "127.0.0.1", port: int = 8770, open_browser: bool = True,
             on_stop()
 
 
-def main(argv: list[str] | None = None, **kwargs) -> None:
+def prepare() -> None:
+    """辞書・音素モデル・ffmpeg を先に落としておく。落とせなくても画面は開く。
+
+    配布元につながらないときに起動ごと止めない（処理を始めるときに、もう一度落とす）。
+    """
+    from tranosuke.config import initialize_app
+
+    try:
+        initialize_app()
+    except Exception as error:  # ネットワークの誤りなど。理由だけを 1 行で出す
+        print(f"辞書・モデルを用意できませんでした（処理を始めるときに、もう一度試します）: {type(error).__name__}: {error}",
+              file=sys.stderr, flush=True)
+
+
+def main(argv: list[str] | None = None, open_browser: bool = True, on_ready=None, on_stop=None) -> None:
+    from tranosuke.config import default_data_dir
+
     parser = argparse.ArgumentParser(prog="tranosuke app", description="とらのすけの画面を開く")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8770)
+    parser.add_argument("--data-dir", type=Path,
+                        help=f"辞書・モデル・処理の記録を置くフォルダ（既定: {default_data_dir()}。TRANOSUKE_HOME でも変えられる）")
     parser.add_argument("--no-browser", action="store_true", help="ブラウザを開かない")
     args = parser.parse_args(argv)
-    from tranosuke.config import initialize_app
-
-    initialize_app()
-    run(args.host, args.port, open_browser=not args.no_browser and kwargs.pop("open_browser", True), **kwargs)
+    if args.data_dir:
+        # 処理は別のプロセスで動くので、環境変数で渡す
+        os.environ["TRANOSUKE_HOME"] = str(args.data_dir.expanduser().resolve())
+    prepare()
+    run(args.host, args.port, open_browser=open_browser and not args.no_browser, on_ready=on_ready, on_stop=on_stop)
 
 
 if __name__ == "__main__":

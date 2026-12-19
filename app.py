@@ -1,15 +1,14 @@
-"""ソースから、とらのすけの画面をブラウザで開く: python app.py
+"""ソースから、とらのすけを動かす: python app.py
 
-入れた版では `tranosuke app`（ブラウザ）か `tranosuke-app`（窓）を使う。
+辞書・モデル・処理の記録は、この取ってきたフォルダの .work/ に置き、ブラウザは開かない
+（表示された URL を開く）。入れた版では `tranosuke app`（ブラウザ）か `tranosuke-app`（窓）を使う。
 """
-import argparse
+import os
+from pathlib import Path
 
-from tranosuke.web.server import main
+os.environ.setdefault("TRANOSUKE_HOME", str(Path(__file__).resolve().parent / ".work"))
+
+from tranosuke.web.server import main  # noqa: E402
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(prog="tranosuke")
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8770)
-    parser.add_argument("--no-browser", action="store_true", help="ブラウザを開かない")
-    args = parser.parse_args()
-    main(["--host", args.host, "--port", str(args.port)] + (["--no-browser"] if args.no_browser else []))
+    main(open_browser=False)

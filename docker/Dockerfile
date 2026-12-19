@@ -25,7 +25,8 @@ WORKDIR /tranosuke
 # ビルドはリポジトリのルートで実行する: docker build -f docker/Dockerfile -t tranosuke .
 # アプリ本体をコピーして、そのまま入れる（依存は pyproject.toml に書いてある）
 COPY . .
-RUN pip --default-timeout=10000 install --no-cache-dir .
+RUN pip --default-timeout=10000 install --no-cache-dir . \
+    && pip --default-timeout=10000 install --no-cache-dir "pydomino @ git+https://github.com/DwangoMediaVillage/pydomino"
 
 # 画面は 8770 番で開く。コンテナの外から見るため 0.0.0.0 で待ち受ける
 EXPOSE 8770

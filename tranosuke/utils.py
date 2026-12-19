@@ -21,10 +21,16 @@ def download_file(url: str, destination: str | Path) -> Path:
     response = requests.get(url, stream=True, timeout=120, headers=DEFAULT_HEADERS)
     response.raise_for_status()
 
-    with open(target, "wb") as file:
-        for chunk in response.iter_content(chunk_size=1024 * 1024):
-            if chunk:
-                file.write(chunk)
+    # 途中で切れたファイルを、次の起動で「落とし終えた」と取り違えないように、別の名前に書いてから付け替える
+    partial = target.with_name(target.name + ".part")
+    try:
+        with open(partial, "wb") as file:
+            for chunk in response.iter_content(chunk_size=1024 * 1024):
+                if chunk:
+                    file.write(chunk)
+        partial.replace(target)
+    finally:
+        partial.unlink(missing_ok=True)
 
     return target
 

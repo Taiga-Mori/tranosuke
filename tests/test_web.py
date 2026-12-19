@@ -262,3 +262,40 @@ def test_byte_range_for_audio_seeking():
     assert server._byte_range("bytes=-10", 100) == (90, 99)
     with pytest.raises(ValueError):
         server._byte_range("bytes=100-", 100)
+
+
+def test_data_dir_follows_tranosuke_home(tmp_path, monkeypatch):
+    from tranosuke.config import default_data_dir, get_app_paths
+
+    monkeypatch.setenv("TRANOSUKE_HOME", str(tmp_path / "work"))
+    assert default_data_dir() == (tmp_path / "work").resolve()
+    assert get_app_paths().models_dir == (tmp_path / "work" / "models").resolve()
+
+
+def test_pydomino_problem_names_the_github_source(monkeypatch):
+    import importlib.util
+
+    from tranosuke import alignment
+
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: None)
+    assert "DwangoMediaVillage/pydomino" in alignment.pydomino_problem()
+    with pytest.raises(ValueError, match="pydomino"):
+        server._check_alignment_ready("corpus")
+    server._check_alignment_ready("morph")  # アラインメントをしない処理は止めない
+
+
+def test_interrupted_download_leaves_no_file(tmp_path, monkeypatch):
+    from tranosuke import utils
+
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def iter_content(self, chunk_size):
+            yield b"half"
+            raise ConnectionError("cut")
+
+    monkeypatch.setattr(utils.requests, "get", lambda *args, **kwargs: Response())
+    with pytest.raises(ConnectionError):
+        utils.download_file("https://example.invalid/a.zip", tmp_path / "a.zip")
+    assert list(tmp_path.iterdir()) == []

@@ -1,13 +1,19 @@
 # とらのすけのデスクトップアプリを PyInstaller で固める。
 #   macOS:   pyinstaller packaging/tranosuke.spec   -> dist/tranosuke.app
 #   Windows: pyinstaller packaging/tranosuke.spec   -> dist/tranosuke/tranosuke.exe
-# 固める環境には pip install ".[desktop]" pyinstaller を入れておく。
+# 固める環境には pip install ".[desktop]" pyinstaller と、GitHub の pydomino を入れておく
+#   pip install "pydomino @ git+https://github.com/DwangoMediaVillage/pydomino"
 import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_all, collect_data_files
 
 import tranosuke
+from tranosuke.alignment import pydomino_problem
+
+# pydomino がないと、アラインメントの使えないアプリができてしまうので、固める前に止める
+if pydomino_problem():
+    raise SystemExit(pydomino_problem())
 
 here = Path(SPECPATH)
 datas, binaries, hiddenimports = [], [], []
@@ -21,8 +27,7 @@ for package in ("torchcodec", "pydomino", "faster_whisper"):
 
 datas += collect_data_files("tranosuke")        # 新しい画面（web/static/）
 datas += collect_data_files("librosa")
-datas += [(str(here.parent / "asset"), "asset")]
-hiddenimports += ["MeCab", "soundfile", "tranosuke.web.server", "tranosuke.web.desktop",
+hiddenimports += ["MeCab", "soundfile", "tranosuke.web.server", "tranosuke.web.desktop", "tranosuke.job", "tranosuke.alignment_worker",
                   "tranosuke.third_party.maai_bleed", "tranosuke.third_party.mossformer_gan_se"]
 
 a = Analysis(
