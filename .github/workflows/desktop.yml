@@ -32,7 +32,7 @@ jobs:
             name: windows-x64-cpu
           - os: windows-latest
             name: windows-x64-gpu
-            torch_index: https://download.pytorch.org/whl/cu126
+            torch_index: https://download.pytorch.org/whl/cu128  # torch 2.9.0 has cu126/cu128/cu130; cu128 covers RTX 50 (Blackwell) with common drivers
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -45,7 +45,13 @@ jobs:
         if: matrix.torch_index
         run: python -m pip install torch==2.9.0 torchaudio==2.9.0 --index-url ${{ matrix.torch_index }}
       - name: Install pydomino from GitHub
-        run: python -m pip install "pydomino @ git+https://github.com/DwangoMediaVillage/pydomino"
+        # Clone to a short path first: building inside pip's deep temporary folder goes past Windows'
+        # 260-character path limit (MSBuild FTK1011 "could not create the new file tracking log file").
+        shell: bash
+        run: |
+          source_dir="${{ runner.os == 'Windows' && 'C:/pd' || '/tmp/pd' }}"
+          git clone --depth 1 --recursive --shallow-submodules https://github.com/DwangoMediaVillage/pydomino "$source_dir"
+          python -m pip install "$source_dir"
       - name: Install tranosuke with the desktop extras and PyInstaller
         run: python -m pip install ".[desktop]" pyinstaller
       - name: Build
