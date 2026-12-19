@@ -346,7 +346,7 @@ def test_export_annotations(tmp_path):
 
     _write_annotation_csvs(tmp_path)
     written = export_annotations(tmp_path)
-    assert sorted(written) == ["ca", "eaf", "stats_speakers", "stats_summary", "textgrid"]
+    assert sorted(written) == ["ca", "eaf", "textgrid"]
 
     root = ElementTree.parse(written["eaf"]).getroot()
     tiers = {tier.get("TIER_ID"): tier for tier in root.findall("TIER")}
@@ -543,33 +543,6 @@ def test_context_is_passed_to_asr(tmp_path):
         build_parser().parse_args(["transcribe", "talk.wav", "--context", "a", "--context-file", str(context_file)])
 
 
-def test_compute_stats():
-    from tranosuke.stats import compute_stats
-
-    df_ipu = pd.DataFrame(
-        {
-            "speaker": ["A", "B", "A"],
-            "startTime": [0.0, 1.5, 4.0],
-            "endTime": [2.0, 3.0, 5.0],
-            "IPU": ["あいう", "えお", "か"],
-        }
-    )
-    df_mora = pd.DataFrame({"speaker": ["A"] * 6 + ["B"] * 3})
-    speakers, summary = compute_stats(df_ipu, df_mora, duration_s=10.0)
-    a = speakers.set_index("speaker").loc["A"]
-    assert a["n_ipus"] == 2 and a["speech_s"] == 3.0 and a["speech_ratio"] == 0.3
-    assert a["n_chars"] == 4 and a["n_moras"] == 6 and a["moras_per_s"] == 2.0
-    assert a["max_ipu_s"] == 2.0 and a["median_ipu_s"] == 1.5
-    row = summary.iloc[0]
-    # 誰かが話している: 0〜3 秒と 4〜5 秒 → 4 秒。重なり: 1.5〜2.0 秒 → 0.5 秒
-    assert row["voiced_s"] == 4.0 and row["silence_s"] == 6.0
-    assert row["overlap_s"] == 0.5 and row["overlap_ratio"] == 0.125
-    assert row["n_speakers"] == 2 and row["n_ipus"] == 3
-    # mora.csv が無くても動く
-    speakers, _ = compute_stats(df_ipu)
-    assert speakers["moras_per_s"].isna().all()
-
-
 def test_edit_and_save_ipus(tmp_path):
     import json
     import numpy as np
@@ -659,15 +632,6 @@ def test_luu_cli_reads_alignment_word_mapping(tmp_path):
     )
     assert main(["luu", str(word)]) == 0
     assert pd.read_csv(tmp_path / "word2luu.csv")["IPUID"].tolist() == ["000100A"]
-
-
-def test_app_does_not_offer_stats():
-    """基礎統計量は画面の書き出しの形式に出さない（CLI からは作れる）。"""
-    from tranosuke.export import EXPORT_FORMATS
-    from tranosuke.web.server import ui_export_formats
-
-    assert "stats" in EXPORT_FORMATS
-    assert "stats" not in ui_export_formats() and "eaf" in ui_export_formats()
 
 
 def test_diarizen_base_model_specifications():

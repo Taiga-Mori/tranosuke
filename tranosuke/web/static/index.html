@@ -10,15 +10,16 @@
 </head>
 <body>
 <header class="masthead">
-  <img class="mark" src="/tranosuke-favicon.png" alt=""><h1>とらのすけ</h1>
+  <img class="mark" src="/tranosuke-favicon.png" alt=""><h1 data-en="Tranosuke">とらのすけ</h1>
   <span class="spacer"></span>
-  <button id="help" class="ghost" data-icon="help" data-label="使い方" data-text="使い方"></button>
-  <button id="shutdown" class="ghost shutdown" data-icon="power" data-label="終了" data-text="終了" data-hint="とらのすけを終了します"></button>
+  <button id="lang" type="button" class="ghost lang"></button>
+  <button id="help" class="ghost" data-icon="help" data-label="使い方" data-text="使い方" data-label-en="Help" data-text-en="Help"></button>
+  <button id="shutdown" class="ghost shutdown" data-icon="power" data-label="終了" data-text="終了" data-hint="とらのすけを終了します" data-label-en="Quit" data-text-en="Quit" data-hint-en="Quits Tranosuke"></button>
 </header>
 
 <div class="layout">
   <!-- する処理の一覧（app.js の TASKS から作る） -->
-  <nav id="nav" class="sidebar" aria-label="する処理"></nav>
+  <nav id="nav" class="sidebar" aria-label="する処理" data-aria-en="Tasks"></nav>
 
   <main class="main">
     <!-- 処理の画面: 説明、入れるもの、設定（選んだ処理に合わせて app.js が作る） -->
@@ -29,27 +30,32 @@
           <p id="taskLead" class="lead"></p>
         </header>
         <section class="block" aria-labelledby="inputsTitle">
-          <h3 id="inputsTitle">入れるもの</h3>
+          <h3 id="inputsTitle" data-en="Inputs">入れるもの</h3>
           <div id="inputs" class="form"></div>
         </section>
         <section id="settingsBlock" class="block" aria-labelledby="settingsTitle">
-          <h3 id="settingsTitle">設定</h3>
+          <h3 id="settingsTitle" data-en="Settings">設定</h3>
           <div id="settings" class="form"></div>
+        </section>
+        <!-- LUU を作る: 区切る規則と、判定できないところ -->
+        <section id="rulesBlock" class="block" aria-labelledby="rulesTitle" hidden>
+          <h3 id="rulesTitle" data-en="How it splits">区切り方</h3>
+          <div id="rules" class="rules"></div>
         </section>
         <!-- 伏せ字にする: 音声を聞いて区間を決め、候補の語も選ぶ -->
         <section id="spansBlock" class="block" aria-labelledby="spansTitle" hidden>
           <div class="block-head">
-            <h3 id="spansTitle">音声と伏せる区間</h3>
+            <h3 id="spansTitle" data-en="Audio and spans to hide">音声と伏せる区間</h3>
             <span id="spansCount" class="count"></span>
             <span class="spacer"></span>
-            <button id="loadCandidates" data-icon="retry" data-label="読み込む" data-text="読み込む" data-hint="作業用フォルダの音声と、伏せる語の候補を読み込みます"></button>
+            <button id="loadCandidates" data-icon="retry" data-label="読み込む" data-text="読み込む" data-hint="作業用フォルダの音声と、伏せる語の候補を読み込みます" data-label-en="Load" data-text-en="Load" data-hint-en="Loads the audio in the working folder and the candidate words to hide"></button>
           </div>
           <div id="players" class="players"></div>
           <div id="spans" class="spans"></div>
         </section>
         <section id="candidatesBlock" class="block" aria-labelledby="candidatesTitle" hidden>
           <div class="block-head">
-            <h3 id="candidatesTitle">伏せる語</h3>
+            <h3 id="candidatesTitle" data-en="Words to hide">伏せる語</h3>
             <span id="candidatesCount" class="count"></span>
           </div>
           <div id="candidates" class="candidates"></div>
@@ -60,28 +66,28 @@
     <!-- 書き起こしの修正（表で直し、音声で確かめ、解析と書き出しをやり直す） -->
     <section id="editorView" class="view editor" aria-labelledby="editorTitle" hidden>
       <header class="view-head">
-        <h2 id="editorTitle">書き起こしを直す <span id="editorCount" class="count"></span></h2>
-        <p class="lead">IPU.csv を表で確かめて直し、保存します。「保存してやり直す」で形態素解析・アラインメント・書き出しも作り直します。</p>
+        <h2 id="editorTitle"><span data-en="Fix the transcript">書き起こしを直す</span> <span id="editorCount" class="count"></span></h2>
+        <p class="lead" data-en="Check and fix IPU.csv as a table, then save it. Save and redo also remakes the morphological analysis, alignment and export.">IPU.csv を表で確かめて直し、保存します。「保存してやり直す」で形態素解析・アラインメント・書き出しも作り直します。</p>
       </header>
       <form id="editorForm" class="path-row">
-        <label for="editorDir" class="inline-label">作業用フォルダ</label>
-        <input id="editorDir" placeholder="IPU.csv のあるフォルダ（コーパスを作ったときの出力先）" autocomplete="off">
-        <button type="button" id="editorPick" data-icon="folderOpen" data-label="フォルダを選ぶ" data-text="選ぶ"></button>
-        <button data-icon="check" data-label="読み込む" data-text="読み込む"></button>
+        <label for="editorDir" class="inline-label" data-en="Working folder">作業用フォルダ</label>
+        <input id="editorDir" placeholder="IPU.csv のあるフォルダ（コーパスを作ったときの出力先）" data-placeholder-en="Folder with IPU.csv (where the corpus was written)" autocomplete="off">
+        <button type="button" id="editorPick" data-icon="folderOpen" data-label="フォルダを選ぶ" data-text="選ぶ" data-label-en="Choose a folder" data-text-en="Choose"></button>
+        <button data-icon="check" data-label="読み込む" data-text="読み込む" data-label-en="Load" data-text-en="Load"></button>
       </form>
       <div class="toolbar">
-        <div class="segmented" id="orderButtons" role="radiogroup" aria-label="発話の並べ方">
-          <button data-order="time" data-icon="textPath" data-label="時刻の順" data-text="時刻の順" aria-pressed="true"></button>
-          <button data-order="confidence" data-icon="analyze" data-label="怪しい順" data-text="怪しい順" data-hint="生成トークン確率の低い発話から並べます" aria-pressed="false"></button>
+        <div class="segmented" id="orderButtons" role="radiogroup" aria-label="発話の並べ方" data-aria-en="Order of utterances">
+          <button data-order="time" data-icon="clock" data-label="時刻の順" data-text="時刻の順" data-label-en="By time" data-text-en="By time" aria-pressed="true"></button>
+          <button data-order="confidence" data-icon="warn" data-label="怪しい順" data-text="怪しい順" data-hint="生成トークン確率の低い発話から並べます" data-label-en="Least confident" data-text-en="Least confident" data-hint-en="Lists the utterances with the lowest token probability first" aria-pressed="false"></button>
         </div>
-        <button id="editorAdd" data-icon="plus" data-label="発話を足す" data-text="発話を足す" data-hint="選んでいる発話のうしろに、空の行を足します"></button>
+        <button id="editorAdd" data-icon="plus" data-label="発話を足す" data-text="発話を足す" data-hint="選んでいる発話のうしろに、空の行を足します" data-label-en="Add utterance" data-text-en="Add utterance" data-hint-en="Adds an empty row after the selected utterance"></button>
         <span class="spacer"></span>
-        <button id="editorExportButton" data-icon="download" data-label="書き出す" data-text="書き出す" data-hint="いまの CSV から ELAN・Praat・会話分析の書式を書き出します"></button>
-        <button id="editorSave" data-icon="save" data-label="保存する" data-text="保存する" data-hint="IPU.csv に保存します（元のファイルは日時つきの控えを残します）"></button>
-        <button id="editorRedo" class="primary" data-icon="retry" data-label="保存してやり直す" data-text="保存してやり直す" data-hint="保存したあと、直した発話の形態素解析・アラインメント・書き出しをやり直します"></button>
+        <button id="editorExportButton" data-icon="download" data-label="書き出す" data-text="書き出す" data-hint="いまの CSV から ELAN・Praat・会話分析の書式を書き出します" data-label-en="Export" data-text-en="Export" data-hint-en="Exports ELAN, Praat and conversation-analysis files from the current CSV"></button>
+        <button id="editorSave" data-icon="save" data-label="保存する" data-text="保存する" data-hint="IPU.csv に保存します（元のファイルは日時つきの控えを残します）" data-label-en="Save" data-text-en="Save" data-hint-en="Saves IPU.csv (a dated backup of the original is kept)"></button>
+        <button id="editorRedo" class="primary" data-icon="retry" data-label="保存してやり直す" data-text="保存してやり直す" data-hint="保存したあと、直した発話の形態素解析・アラインメント・書き出しをやり直します" data-label-en="Save and redo" data-text-en="Save and redo" data-hint-en="Saves, then reruns morphological analysis, alignment and export for the changed utterances"></button>
       </div>
       <div class="editor-body">
-        <div id="editorTable" class="editor-table" role="table" aria-label="書き起こし"></div>
+        <div id="editorTable" class="editor-table" role="table" aria-label="書き起こし" data-aria-en="Transcript"></div>
         <div id="editorDetail" class="editor-detail"></div>
       </div>
       <p id="editorStatus" role="status"></p>
@@ -95,40 +101,40 @@
 <!-- 画面の中のファイル一覧（OS の窓が使えないとき） -->
 <dialog id="browser" class="browser" aria-labelledby="browserTitle">
   <div class="block-head">
-    <h2 id="browserTitle">ファイルを選ぶ</h2>
+    <h2 id="browserTitle" data-en="Choose files">ファイルを選ぶ</h2>
     <span class="spacer"></span>
-    <button id="closeBrowser" class="ghost" data-icon="close" data-label="閉じる"></button>
+    <button id="closeBrowser" class="ghost" data-icon="close" data-label="閉じる" data-label-en="Close"></button>
   </div>
   <form id="browserForm" class="path-row">
-    <button type="button" id="browserUp" data-icon="up" data-label="上のフォルダ"></button>
-    <button type="button" id="browserHome" data-icon="home" data-label="ホーム"></button>
-    <input id="browserPath" aria-label="フォルダ" autocomplete="off">
-    <button data-icon="check" data-label="移動" data-text="移動"></button>
+    <button type="button" id="browserUp" data-icon="up" data-label="上のフォルダ" data-label-en="Parent folder"></button>
+    <button type="button" id="browserHome" data-icon="home" data-label="ホーム" data-label-en="Home"></button>
+    <input id="browserPath" aria-label="フォルダ" data-aria-en="Folder" autocomplete="off">
+    <button data-icon="check" data-label="移動" data-text="移動" data-label-en="Go" data-text-en="Go"></button>
   </form>
   <div id="browserList" class="browser-list"></div>
   <div class="block-head">
-    <button type="button" id="browserAll" data-icon="checkAll" data-label="すべて選ぶ" data-text="すべて選ぶ"></button>
+    <button type="button" id="browserAll" data-icon="checkAll" data-label="すべて選ぶ" data-text="すべて選ぶ" data-label-en="Select all" data-text-en="Select all"></button>
     <span id="browserCount" class="count"></span>
     <span class="spacer"></span>
-    <button type="button" id="browserAdd" class="primary" data-icon="plus" data-label="追加" data-text="追加" disabled></button>
+    <button type="button" id="browserAdd" class="primary" data-icon="plus" data-label="追加" data-text="追加" data-label-en="Add" data-text-en="Add" disabled></button>
   </div>
 </dialog>
 
 <dialog id="exportDialog" aria-labelledby="exportTitle">
   <div class="block-head">
-    <h2 id="exportTitle">書き出す</h2>
+    <h2 id="exportTitle" data-en="Export">書き出す</h2>
     <span class="spacer"></span>
-    <button id="closeExport" class="ghost" data-icon="close" data-label="閉じる"></button>
+    <button id="closeExport" class="ghost" data-icon="close" data-label="閉じる" data-label-en="Close"></button>
   </div>
   <div id="exportFormats" class="choices"></div>
-  <div class="block-head"><span class="spacer"></span><button id="exportRun" class="primary" data-icon="download" data-label="書き出す" data-text="書き出す"></button></div>
+  <div class="block-head"><span class="spacer"></span><button id="exportRun" class="primary" data-icon="download" data-label="書き出す" data-text="書き出す" data-label-en="Export" data-text-en="Export"></button></div>
 </dialog>
 
 <dialog id="helpDialog" class="help-dialog" aria-labelledby="helpTitle">
   <div class="block-head">
-    <h2 id="helpTitle">使い方</h2>
+    <h2 id="helpTitle" data-en="Help">使い方</h2>
     <span class="spacer"></span>
-    <button id="closeHelp" class="ghost" data-icon="close" data-label="閉じる"></button>
+    <button id="closeHelp" class="ghost" data-icon="close" data-label="閉じる" data-label-en="Close"></button>
   </div>
   <div id="helpBody"></div>
 </dialog>

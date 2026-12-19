@@ -245,12 +245,10 @@ python -m tranosuke export output_dir --formats eaf textgrid ca
 for f in talks/*.mp4; do python -m tranosuke corpus "$f" --output-dir "output/$(basename "${f%.*}")"; done
 ```
 
-### 10. LUUを作成する古いCLI
-
-LUU作成コードは残しています。必要な場合だけCLIから個別に実行できます。
+### 10. LUU（長い発話単位）を作る
 
 ```bash
 python -m tranosuke luu /path/to/word.csv
 ```
 
-通常のGUIと `corpus` コマンドでは `luu.csv` / `word2luu.csv` は出力しません。
+『発話単位ラベリングマニュアル』の規則で、`word.csv` から `luu.csv` と `word2luu.csv` を作ります。`corpus` コマンドでは作りません。規則と、できること・できないことは [luu.md](luu.md) を見てください。

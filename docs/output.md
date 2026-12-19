@@ -20,7 +20,6 @@
 - `mora.csv`
 - `mora2IPU.csv`
 - `<名前>.eaf`（ELAN）、`<名前>.TextGrid`（Praat）: 話者ごとに IPU・単語・モーラ・音素の層。区間の間は空の区間で埋めます
-- `stats_speakers.csv`, `stats_summary.csv`: 基礎統計量（下記）
 - `<名前>_ca.txt`: 会話分析の書式（簡易版）。発話を時刻順に番号付きで並べ、0.2 秒以上の間を `(0.6)` のように、ほかの人と重なって始まった発話を行頭の `[` で示します（IPU 単位なので、重なりの位置は発話の始まりだけです）
 
 ### CSV列
@@ -72,37 +71,6 @@ filename,speaker,tier,moraID,startTime,endTime,mora,kana,phonemes,aligned
 ```text
 filename,moraID,IPUID,nth,len
 ```
-
-### 基礎統計量
-
-コーパス作成と書き出しで作ります（`python -m tranosuke export output_dir --formats stats` でも作れます）。発話時間は IPU の区間から数えるので、IPU の切り方（無音分割閾値など）で値が変わります。
-
-`stats_speakers.csv`（話者ごと）:
-
-| 列 | 意味 |
-| --- | --- |
-| `speaker` | 話者 |
-| `n_ipus` | IPU の数 |
-| `speech_s` | 発話時間の合計（秒） |
-| `speech_ratio` | 音声全体に対する発話時間の割合 |
-| `mean_ipu_s` | IPU の長さの平均（秒） |
-| `median_ipu_s` | IPU の長さの中央値（秒） |
-| `max_ipu_s` | IPU の長さの最大（秒） |
-| `n_chars` | 書き起こしの文字数 |
-| `n_moras` | モーラ数（mora.csv があるとき） |
-| `moras_per_s` | 発話速度（モーラ数 ÷ 発話時間、モーラ/秒） |
-
-`stats_summary.csv`（会話全体）:
-
-| 列 | 意味 |
-| --- | --- |
-| `duration_s` | 音声の長さ（秒） |
-| `n_speakers` | 話者数 |
-| `n_ipus` | IPU の数 |
-| `voiced_s` | 誰かが話している時間（秒） |
-| `silence_s` | 誰も話していない時間（秒） |
-| `overlap_s` | 2 人以上が同時に話している時間（秒） |
-| `overlap_ratio` | 誰かが話している時間に対する、重なりの割合 |
 
 ### ID の形式
 

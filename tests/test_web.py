@@ -26,13 +26,13 @@ def test_common_name_drops_speaker_tags(names, expected):
     assert _common_name([Path(name) for name in names]) == expected
 
 
-def test_hide_csv_keeps_exported_files(tmp_path):
-    for name in ("IPU.csv", "word.csv", "stats_summary.csv", "talk.eaf"):
+def test_hide_csv_moves_only_csv(tmp_path):
+    for name in ("IPU.csv", "word.csv", "talk.eaf"):
         (tmp_path / name).write_text("x")
-    hidden = _hide_csv(tmp_path, exclude={tmp_path / "stats_summary.csv"})
+    hidden = _hide_csv(tmp_path)
     assert hidden == tmp_path / HIDDEN_CSV_DIR
     assert sorted(p.name for p in hidden.iterdir()) == ["IPU.csv", "word.csv"]
-    assert sorted(p.name for p in tmp_path.iterdir() if p.is_file()) == ["stats_summary.csv", "talk.eaf"]
+    assert sorted(p.name for p in tmp_path.iterdir() if p.is_file()) == ["talk.eaf"]
 
 
 def test_check_paths_expands_folders(tmp_path):
@@ -195,7 +195,7 @@ def test_work_dir_brings_back_hidden_csv(tmp_path):
     from tranosuke.corpus import HIDDEN_CSV_DIR, _hide_csv
 
     folder = _work_dir(tmp_path)
-    _hide_csv(folder, exclude=set())
+    _hide_csv(folder)
     assert not (folder / "IPU.csv").exists()
     # 隠しフォルダそのものを渡しても、出力フォルダを指す
     resolved, hidden = server.work_dir(str(folder / HIDDEN_CSV_DIR), restore=True)
@@ -245,7 +245,7 @@ def test_server_serves_page_and_stops(tmp_path, monkeypatch):
     assert ready.wait(10)
     base = f"http://127.0.0.1:{holder['port']}"
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    for name in ("/", "/app.js", "/icons.js", "/style.css", "/tranosuke-icon.png", "/tranosuke-favicon.png"):
+    for name in ("/", "/app.js", "/icons.js", "/style.css", "/tranosuke-icon.png", "/tranosuke-favicon.png", "/tranosuke-working.gif"):
         assert opener.open(base + name).status == 200
     assert json.loads(opener.open(base + "/api/job").read()) == {"job": None}
     request = urllib.request.Request(base + "/api/shutdown", data=b"{}", headers={"Content-Type": "application/json"})

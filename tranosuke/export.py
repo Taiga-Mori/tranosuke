@@ -3,7 +3,6 @@
 - ELAN（.eaf）: 話者ごとに IPU・単語・モーラ・音素の層（tier）を作り、音声ファイルとひも付ける。
 - Praat（.TextGrid）: 同じ層を IntervalTier として書き出す（区間の間は空の区間で埋める）。
 - 会話分析の書式（_ca.txt）: 発話を時刻順に番号付きで並べ、0.2 秒以上の間と、重なって始まった発話を示す簡易版。
-- 基礎統計量（stats_speakers.csv・stats_summary.csv）: tranosuke.stats を参照。
 
 作業用フォルダの IPU.csv・word.csv・mora.csv・phoneme.csv のうち、あるものを使う。
 """
@@ -20,7 +19,6 @@ EXPORT_FORMATS = {
     "eaf": "ELAN（.eaf）",
     "textgrid": "Praat（.TextGrid）",
     "ca": "会話分析の書式（_ca.txt）",
-    "stats": "基礎統計量（stats_speakers.csv・stats_summary.csv）",
 }
 # (層の名前, CSV, ラベルの列)。話者ごとに、この順に並べる
 LEVELS = [("IPU", "IPU.csv", "IPU"), ("Word", "word.csv", "orth"), ("Mora", "mora.csv", "kana"), ("Phoneme", "phoneme.csv", "phoneme")]
@@ -228,8 +226,4 @@ def export_annotations(
         written["textgrid"] = write_textgrid(tiers, duration, output_dir / f"{name}.TextGrid")
     if "ca" in formats:
         written["ca"] = write_ca_transcript(df_ipu, output_dir / f"{name}_ca.txt")
-    if "stats" in formats:
-        from tranosuke.stats import write_stats
-
-        written.update(write_stats(output_dir))
     return written

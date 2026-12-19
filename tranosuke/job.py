@@ -345,7 +345,7 @@ def _run_task(job: dict, progress) -> None:
             restore_csv(folder)
         written = export_annotations(folder, formats=options["formats"])
         if hidden:
-            _hide_csv(folder, exclude=set(written.values()))
+            _hide_csv(folder)
         outputs = [str(p) for p in written.values()]
         job["result_dir"] = str(folder)
     elif task == "anonymize":
@@ -382,7 +382,7 @@ def _run_task(job: dict, progress) -> None:
         folder = Path(inputs[0]).parent
         result = redo_analysis(folder, progress_callback=progress)
         if options.get("hide_csv"):
-            _hide_csv(folder, exclude=set(result["exported"].values()))
+            _hide_csv(folder)
         job["result_dir"] = str(folder)
     job["outputs"] = outputs
 

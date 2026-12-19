@@ -112,7 +112,7 @@ def build_corpus(
     exported = export_annotations(target_dir, formats=tuple(EXPORT_FORMATS) if export_formats is None else tuple(export_formats))
     csv_dir = target_dir
     if not keep_csv:
-        csv_dir = _hide_csv(target_dir, exclude=set(exported.values()))
+        csv_dir = _hide_csv(target_dir)
     _report_progress(progress_callback, 1.0, "コーパス作成が完了しました")
 
     return CorpusBuildResult(
@@ -145,12 +145,10 @@ def restore_csv(target_dir: Path) -> bool:
     return moved
 
 
-def _hide_csv(target_dir: Path, exclude: set[Path]) -> Path:
-    """出力フォルダの CSV（書き出した基礎統計量などは除く）を隠しフォルダに移す。移した先を返す。"""
+def _hide_csv(target_dir: Path) -> Path:
+    """出力フォルダの CSV を隠しフォルダに移す。移した先を返す。"""
     hidden = target_dir / HIDDEN_CSV_DIR
     hidden.mkdir(exist_ok=True)
-    keep = {Path(path).resolve() for path in exclude}
     for path in target_dir.glob("*.csv"):
-        if path.resolve() not in keep:
-            path.replace(hidden / path.name)
+        path.replace(hidden / path.name)
     return hidden

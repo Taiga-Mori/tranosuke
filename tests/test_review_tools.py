@@ -171,4 +171,3 @@ def test_redo_updates_pending_changes_and_deletions(tmp_path, monkeypatch):
     redo_analysis(tmp_path)
     assert len(calls) == 2
     assert pd.read_csv(tmp_path / "word.csv").empty
-    assert pd.read_csv(tmp_path / "stats_summary.csv")["n_ipus"].iat[0] == 0

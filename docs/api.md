@@ -58,7 +58,7 @@ table = load_ipus("output/talk")              # IPU.csv を読む（文字ごと
 table.loc[0, "IPU"] = "そうですよね"
 ipu_csv, backup = save_ipus("output/talk", table)   # 元の IPU.csv は日時つきの控えを残す
 redo_analysis("output/talk")                  # 直した発話だけ形態素解析とアラインメントをやり直す
-export_annotations("output/talk", formats=["eaf", "stats"])
+export_annotations("output/talk", formats=["eaf", "textgrid"])
 ```
 
-`save_ipus` は話者・時刻のおかしい行を見つけると `ValueError` にし、書き起こしは形態素解析で扱える形に直してから保存します（例: 3時 → 三時）。`redo_analysis` は変更・追加した発話だけを解析し直し、削除した発話の解析結果を取り除いて、書き出しと基礎統計量を会話全体で作り直します。
+`save_ipus` は話者・時刻のおかしい行を見つけると `ValueError` にし、書き起こしは形態素解析で扱える形に直してから保存します（例: 3時 → 三時）。`redo_analysis` は変更・追加した発話だけを解析し直し、削除した発話の解析結果を取り除いて、書き出しを会話全体で作り直します。

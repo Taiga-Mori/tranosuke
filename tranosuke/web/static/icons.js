@@ -51,8 +51,18 @@ export const ICONS = {
   hourglass: '<path d="M4 1.8h8M4 14.2h8M4.8 1.8c0 3.4 6.4 3.4 6.4 6.2S4.8 10.8 4.8 14.2M11.2 1.8c0 3.4-6.4 3.4-6.4 6.2s6.4 2.8 6.4 6.2"/>',
   help: '<circle cx="8" cy="8" r="6.2"/><path d="M6.2 6.2a1.9 1.9 0 1 1 2.6 1.8c-.5.2-.8.6-.8 1.2v.6M8 11.6h.01"/>',
   edit: '<path d="M2.6 13.4 3.4 10.2 10.6 3a1.8 1.8 0 0 1 2.5 2.5l-7.2 7.2z"/><path d="M9.4 4.2 11.8 6.6"/>',
+  // 処理の一覧と、伏せ字・修正の画面のためのもの
+  morph: '<rect x="1.6" y="3.6" width="12.8" height="5.6" rx="1.2"/><path d="M5.8 3.6v5.6M10.2 3.6v5.6M2.8 12.4h2M7 12.4h2M11.2 12.4h2"/>',
+  align: '<path d="M2 4.2v1.2M4 2.8v4M6 3.6v2.4M8 2.2v5.2M10 3.4v2.8M12 2.8v4M14 4.2v1.2"/><rect x="1.6" y="9.4" width="12.8" height="4.6" rx="1"/><path d="M6 9.4v4.6M10.6 9.4v4.6"/>',
+  luu: '<path d="M3.2 4.2H1.8v7.6h1.4M5.8 4.2h1.4v7.6H5.8M10.2 4.2H8.8v7.6h1.4M12.8 4.2h1.4v7.6h-1.4M3.6 8h1.8M10.6 8h1.8"/>',
+  convert: '<path d="M2.4 5.2h10.4M10.4 2.8l2.4 2.4-2.4 2.4M13.6 10.8H3.2M5.6 8.4 3.2 10.8l2.4 2.4"/>',
+  redact: '<path d="M1.6 3.6h12.8M1.6 12.4h7.6"/><rect x="1.6" y="6.4" width="9.6" height="3.2" rx=".6" fill="currentColor"/>',
+  flask: '<path d="M5.8 1.8h4.4M6.6 1.8v4.6L2.7 12.9a.9.9 0 0 0 .8 1.3h9a.9.9 0 0 0 .8-1.3L9.4 6.4V1.8M4.4 10.2h7.2"/>',
+  clock: '<circle cx="8" cy="8" r="6.2"/><path d="M8 4.6V8l2.4 1.6"/>',
+  warn: '<path d="M8 2.2 14.4 13.4H1.6z"/><path d="M8 6.6v3.2M8 11.4h.01"/>',
+  markIn: '<path d="M6 2.4H3.6v11.2H6"/><path d="M8 5l4.4 3L8 11z" fill="currentColor"/>',
+  markOut: '<path d="M10 2.4h2.4v11.2H10"/><path d="M8 5 3.6 8 8 11z" fill="currentColor"/>',
   save: '<path d="M2.4 3.6a1.2 1.2 0 0 1 1.2-1.2h7L13.6 5v7.4a1.2 1.2 0 0 1-1.2 1.2H3.6a1.2 1.2 0 0 1-1.2-1.2z"/><path d="M5.4 2.4v3.8h4.8V2.4M5.4 13.6V9.8h5.2v3.8"/>',
-  stats: '<path d="M2 13.8h12"/><rect x="3" y="7" width="2.6" height="4.8"/><rect x="6.7" y="3.6" width="2.6" height="8.2"/><rect x="10.4" y="8.6" width="2.6" height="3.2"/>',
   sound: '<path d="M2 6.2h2.4L7.6 3.4v9.2L4.4 9.8H2z"/><path d="M10.2 6a3 3 0 0 1 0 4M12.4 4.2a6 6 0 0 1 0 7.6"/>',
 };
 

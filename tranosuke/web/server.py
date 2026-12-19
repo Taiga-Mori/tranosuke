@@ -27,7 +27,7 @@ from urllib.parse import parse_qs, urlsplit
 
 STATIC = Path(__file__).resolve().parent / "static"
 STATIC_FILES = {"index.html", "app.js", "icons.js", "style.css", "tranosuke-icon.png",
-                "tranosuke-favicon.png"}
+                "tranosuke-favicon.png", "tranosuke-working.gif"}
 # 一覧に出すメディアファイルの拡張子（ffmpeg で読めるもの）
 MEDIA_SUFFIXES = {
     ".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wma", ".aif", ".aiff",
@@ -40,10 +40,10 @@ OUTPUT_FORMATS = ("csv", "eaf")
 
 
 def ui_export_formats() -> dict:
-    """画面で選べる書き出しの形式（基礎統計量は画面では扱わない。CLI からは作れる）。"""
+    """画面で選べる書き出しの形式。"""
     from tranosuke.export import EXPORT_FORMATS
 
-    return {name: label for name, label in EXPORT_FORMATS.items() if name != "stats"}
+    return dict(EXPORT_FORMATS)
 # 画面で選べる処理（tranosuke.job.JOB_TASKS のうち、直した書き起こしの反映 redo 以外）
 TASKS = ("corpus", "convert", "bleed", "denoise", "transcribe", "normalize", "morph", "align", "luu", "export",
          "anonymize", "check_model")
@@ -262,7 +262,7 @@ def export_outputs(data: dict) -> dict:
         raise ValueError("書き出す形式を 1 つ以上選んでください")
     written = export_annotations(folder, formats=formats)
     if data.get("hidden"):
-        _hide_csv(folder, exclude=set(written.values()))
+        _hide_csv(folder)
     return {"written": {name: str(path) for name, path in written.items()}}
 
 
