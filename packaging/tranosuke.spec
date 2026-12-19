@@ -31,7 +31,7 @@ hiddenimports += ["MeCab", "soundfile", "tranosuke.web.server", "tranosuke.web.d
                   "tranosuke.third_party.maai_bleed", "tranosuke.third_party.mossformer_gan_se"]
 
 a = Analysis(
-    [str(here / "tranosuke.py")],
+    [str(here / "tranosuke_app.py")],
     pathex=[str(here.parent)],
     datas=datas,
     binaries=binaries,

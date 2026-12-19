@@ -1,4 +1,4 @@
-"""固めたデスクトップアプリ（PyInstaller）の入り口。
+"""固めたデスクトップアプリ（PyInstaller）の入り口（パッケージの tranosuke と名前がぶつからないよう、tranosuke_app.py にする）。
 
 起動のしかた（窓・--run-job・--alignment-worker・--self-test・--serve）は tranosuke.web.desktop.main が決める。
 """
