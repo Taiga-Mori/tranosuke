@@ -489,6 +489,37 @@ def test_one_job_at_a_time_and_cancel(tmp_path, monkeypatch):
     job.cancel_job()
 
 
+def test_job_is_not_interrupted_while_its_process_starts(tmp_path, monkeypatch):
+    """子を起こしている途中（pid を書き足す前）に画面が状態を聞いても、「中断」にしない。"""
+    import subprocess
+    import sys
+    import threading
+
+    job = _use_job_dir(monkeypatch, tmp_path)
+    monkeypatch.setattr(job, "_command", lambda path: [sys.executable, "-c", "import time; time.sleep(60)"])
+    audio = tmp_path / "talk.wav"
+    sf.write(audio, [0.0] * 1600, 16000)
+    seen = []
+    real_popen = subprocess.Popen
+
+    def slow_popen(*args, **kwargs):
+        # 固めたアプリのように子の起動が遅いあいだに、別のスレッド（画面への返事）が状態を読む
+        asking = threading.Thread(target=lambda: seen.append(job.current_job()))
+        asking.start()
+        asking.join(0.5)
+        return real_popen(*args, **kwargs)
+
+    monkeypatch.setattr(job.subprocess, "Popen", slow_popen)
+    started = job.start_job("corpus", [str(audio)])
+    for _ in range(50):
+        if seen:
+            break
+        threading.Event().wait(0.1)
+    assert seen and seen[0]["status"] == "running"
+    assert job.current_job()["status"] == "running" and started["pid"]
+    job.cancel_job()
+
+
 @pytest.mark.skipif(not get_app_paths().unidic_dir.exists(), reason="UniDic-CSJ が未ダウンロード")
 def test_job_runs_in_a_child_process(tmp_path, monkeypatch):
     """本物の子のプロセス（python -m tranosuke.job）で動かし、失敗が記録に残ることを確かめる。"""

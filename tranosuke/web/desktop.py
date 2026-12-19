@@ -82,7 +82,13 @@ def self_test(report: str) -> None:
         return f"faster-whisper {faster_whisper.__version__}, ctranslate2 {ctranslate2.__version__}"
 
     def diarization_import():
+        import importlib
         import pyannote.audio
+        # 話者のモデルは、チェックポイントに書かれた名前から import される（固めたときに漏れやすい）
+        for module, name in [("pyannote.audio.models.embedding", "WeSpeakerResNet34"),
+                             ("pyannote.audio.models.segmentation", "PyanNet")]:
+            getattr(importlib.import_module(module), name)
+        from tranosuke.diarization import load_diarization_pipeline  # noqa: F401
         return pyannote.audio.__version__
 
     def mecab_import():

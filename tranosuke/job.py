@@ -12,6 +12,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 import traceback
 from datetime import datetime
@@ -33,6 +34,8 @@ CANCEL_GRACE_S = 5.0
 
 # このプロセス（画面のサーバ）が起こした子のプロセス
 _process: subprocess.Popen | None = None
+# 記録を書いてから子の pid を書き足すまでのあいだに current_job() が「子がいない」と決めないように、両方をこれで囲む
+_start_lock = threading.RLock()
 
 
 def job_dir() -> Path:
@@ -82,6 +85,11 @@ def _process_alive(pid: int | None) -> bool:
 
 def current_job() -> dict | None:
     """いまの（または最後の）処理。処理中のまま子のプロセスがいなくなっていたら「中断」にする。"""
+    with _start_lock:
+        return _current_job()
+
+
+def _current_job() -> dict | None:
     job = _read_job()
     if job is None:
         return None
@@ -103,12 +111,17 @@ def is_running() -> bool:
 
 def _command(path: Path) -> list[str]:
     if getattr(sys, "frozen", False):
-        # PyInstaller で固めたアプリでは、本体を「処理のプロセスとして」起動する（packaging/tranosuke.py）
+        # PyInstaller で固めたアプリでは、本体を「処理のプロセスとして」起動する（packaging/tranosuke_app.py）
         return [sys.executable, "--run-job", str(path)]
     return [sys.executable, "-m", "tranosuke.job", str(path)]
 
 
 def start_job(task: str, inputs: list[str], options: dict | None = None, name: str = "") -> dict:
+    with _start_lock:
+        return _start_job(task, inputs, options, name)
+
+
+def _start_job(task: str, inputs: list[str], options: dict | None = None, name: str = "") -> dict:
     """処理を始める。ほかの処理が動いていれば ValueError。"""
     global _process
 

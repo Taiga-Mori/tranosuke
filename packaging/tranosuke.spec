@@ -19,7 +19,8 @@ here = Path(SPECPATH)
 datas, binaries, hiddenimports = [], [], []
 
 # native な部分やデータを丸ごと要るもの
-for package in ("torchcodec", "pydomino", "faster_whisper"):
+# pyannote.audio はチェックポイントに書かれた名前からモデルのクラスを import するので、下のモジュールも全部
+for package in ("torchcodec", "pydomino", "faster_whisper", "nagisa", "pyannote.audio"):
     package_datas, package_binaries, package_hidden = collect_all(package)
     datas += package_datas
     binaries += package_binaries
@@ -27,12 +28,19 @@ for package in ("torchcodec", "pydomino", "faster_whisper"):
 
 datas += collect_data_files("tranosuke")        # 新しい画面（web/static/）
 datas += collect_data_files("librosa")
+# 読み込み時に設定ファイルや version.info を開くもの
+for package in ("lightning", "lightning_fabric", "pytorch_lightning"):
+    datas += collect_data_files(package)
+# nagisa（Qwen ASR が使う）は自分のフォルダを sys.path に足して `import prepro` するので、そこも探させる
+from importlib.util import find_spec
+nagisa_dir = str(Path(find_spec("nagisa").origin).parent)   # import すると辞書を読み込むので、場所だけ調べる
+hiddenimports += ["prepro", "nagisa_utils"]
 hiddenimports += ["MeCab", "soundfile", "tranosuke.web.server", "tranosuke.web.desktop", "tranosuke.job", "tranosuke.alignment_worker",
                   "tranosuke.third_party.maai_bleed", "tranosuke.third_party.mossformer_gan_se"]
 
 a = Analysis(
     [str(here / "tranosuke_app.py")],
-    pathex=[str(here.parent)],
+    pathex=[str(here.parent), nagisa_dir],
     datas=datas,
     binaries=binaries,
     hiddenimports=hiddenimports,

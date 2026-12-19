@@ -300,7 +300,7 @@ function slotRow(task, key) {
         speaker.title = L('話者 ', 'Speaker ') + SPEAKERS[index];
         line.append(speaker);
       }
-      line.append(element('span', 'file-name', file.name), element('span', 'file-dir', dirName(file.path)));
+      line.append(element('span', 'file-name', file.name), element('span', 'file-dir', `\u200e${dirName(file.path)}\u200e`));
       const remove = button('close', L('このファイルを外す', 'Remove this file'), '', {text: ''});
       remove.classList.add('ghost');
       remove.onclick = () => { inputs.media.splice(index, 1); save(); renderInputs(); renderRunbar(); };
