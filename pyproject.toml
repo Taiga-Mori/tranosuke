@@ -9,7 +9,8 @@ description = "とらのすけ: 会話の録音から日本語の音声コーパ
 readme = "README.md"
 license = "AGPL-3.0-or-later"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
-requires-python = ">=3.10,<3.11"
+# 3.10〜3.13 で入れてテストが通り、3.10 と 3.13 ではコーパス作成も最後まで動いた（macOS）。3.14 は torchcodec 0.8.0 と onnxruntime 1.23.2 に wheel が無く入らない
+requires-python = ">=3.10,<3.14"
 dependencies = [
     "faster-whisper==1.2.0",
     "librosa==0.10.1",
@@ -39,6 +40,10 @@ dependencies = [
 keywords = ["speech", "corpus", "annotation", "ELAN", "Japanese", "conversation"]
 classifiers = [
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Operating System :: MacOS",
     "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX :: Linux",
