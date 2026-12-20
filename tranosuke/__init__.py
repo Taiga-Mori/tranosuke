@@ -1,7 +1,7 @@
 import os
 import warnings
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 # MPS 未対応の演算があっても落ちずに CPU で計算させる（torch を import する前に設定が必要）
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
