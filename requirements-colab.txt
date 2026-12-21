@@ -1,15 +1,16 @@
-# Google Colab (Python 3.12, NVIDIA GPU): pip install -r requirements-colab.txt, then restart the
+# Google Colab (Python 3.12 or 3.13, NVIDIA GPU): pip install -r requirements-colab.txt, then restart the
 # session, and start tranosuke from this folder with `python app.py`.
 # The same versions as pyproject.toml, with PyTorch's CUDA 12.8 build: faster-whisper (CTranslate2)
 # runs on CUDA 12 and cuDNN 9. Colab comes with torchvision, which must match torch, so it is pinned
-# too. torchcodec is PyPI's CPU build, given by URL: the PyTorch index also has 0.8.0+cu128, which
-# fails at start-up because it cannot find NVIDIA NPP.
+# too. torchcodec is PyPI's CPU build, given by URL for each Python version: the PyTorch index also
+# has 0.8.0+cu128, which fails at start-up because it cannot find NVIDIA NPP.
 --extra-index-url https://download.pytorch.org/whl/cu128
 
 torch==2.9.0+cu128
 torchaudio==2.9.0+cu128
 torchvision==0.24.0+cu128
-torchcodec @ https://files.pythonhosted.org/packages/f6/fd/eec92c82545038a90ffd24e3626bb3a85f7d51577b04819c1c753d380a9b/torchcodec-0.8.0-cp312-cp312-manylinux_2_28_x86_64.whl
+torchcodec @ https://files.pythonhosted.org/packages/f6/fd/eec92c82545038a90ffd24e3626bb3a85f7d51577b04819c1c753d380a9b/torchcodec-0.8.0-cp312-cp312-manylinux_2_28_x86_64.whl ; python_version == "3.12"
+torchcodec @ https://files.pythonhosted.org/packages/27/81/2e8f8657aed983f20f9ce842b19016d4aff05dd608ac0def94e013602814/torchcodec-0.8.0-cp313-cp313-manylinux_2_28_x86_64.whl ; python_version == "3.13"
 
 faster-whisper==1.2.0
 librosa==0.10.1
