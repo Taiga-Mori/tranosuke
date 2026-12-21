@@ -1,0 +1,32 @@
+# Google Colab (Python 3.12, NVIDIA GPU): pip install -r requirements-colab.txt, then restart the
+# session, and start tranosuke from this folder with `python app.py`.
+# The same versions as pyproject.toml, with PyTorch's CUDA 12.8 build: faster-whisper (CTranslate2)
+# runs on CUDA 12 and cuDNN 9. Colab comes with torchvision, which must match torch, so it is pinned
+# too. torchcodec is PyPI's CPU build, given by URL: the PyTorch index also has 0.8.0+cu128, which
+# fails at start-up because it cannot find NVIDIA NPP.
+--extra-index-url https://download.pytorch.org/whl/cu128
+
+torch==2.9.0+cu128
+torchaudio==2.9.0+cu128
+torchvision==0.24.0+cu128
+torchcodec @ https://files.pythonhosted.org/packages/f6/fd/eec92c82545038a90ffd24e3626bb3a85f7d51577b04819c1c753d380a9b/torchcodec-0.8.0-cp312-cp312-manylinux_2_28_x86_64.whl
+
+faster-whisper==1.2.0
+librosa==0.10.1
+mecab-python3==1.0.10
+numpy==2.2.6
+pandas==2.3.3
+pyannote-audio==4.0.1
+PyYAML==6.0.3
+qwen-asr==0.0.6
+requests==2.32.5
+scipy==1.15.3
+soundfile==0.13.1
+toml==0.10.2
+onnxruntime==1.23.2
+einops==0.8.2
+rotary-embedding-torch==0.9.2
+# librosa 0.10.1 uses pkg_resources, which setuptools 81 removed
+setuptools==80.10.2
+# Phoneme alignment: pydomino is not on PyPI (a different library has the same name there)
+pydomino @ git+https://github.com/DwangoMediaVillage/pydomino
